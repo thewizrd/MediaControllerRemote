@@ -40,5 +40,5 @@ data class ArtworkResponse(
 @JsonClass(generateAdapter = true)
 data class EventMessage(
     val eventType: String,
-    val payload: PlayerStateResponse
+    val payload: Any
 )

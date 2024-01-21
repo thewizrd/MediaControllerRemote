@@ -36,4 +36,5 @@ object AMEventType {
     const val UNKNOWN = "Unknown"
     const val TRACK_CHANGE = "TrackChange"
     const val PLAYER_STATE_CHANGED = "PlayerStateChanged"
+    const val ARTWORK_CHANGED = "ArtworkChanged"
 }

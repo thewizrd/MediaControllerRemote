@@ -6,7 +6,9 @@ import androidx.lifecycle.viewModelScope
 import com.squareup.moshi.Moshi
 import com.thewizrd.mediacontroller.remote.model.AMEventType
 import com.thewizrd.mediacontroller.remote.model.AMRemoteCommand
+import com.thewizrd.mediacontroller.remote.model.ArtworkResponse
 import com.thewizrd.mediacontroller.remote.model.EventMessage
+import com.thewizrd.mediacontroller.remote.model.PlayerStateResponse
 import com.thewizrd.mediacontroller.remote.model.getKey
 import com.thewizrd.mediacontroller.remote.model.http.createRetrofitBuilder
 import com.thewizrd.mediacontroller.remote.services.AMRemoteService
@@ -20,7 +22,6 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.cancellable
 import kotlinx.coroutines.flow.catch
-import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.retryWhen
@@ -54,6 +55,20 @@ class AMRemoteViewModel(serviceBaseUrl: String) : ViewModel() {
         _playerState.value
     )
 
+    private val moshi = Moshi.Builder().build()
+
+    private val eventMessageAdapter by lazy {
+        moshi.adapter(EventMessage::class.java).lenient()
+    }
+
+    private val playerStateAdapter by lazy {
+        moshi.adapter(PlayerStateResponse::class.java).lenient()
+    }
+
+    private val artworkAdapter by lazy {
+        moshi.adapter(ArtworkResponse::class.java).lenient()
+    }
+
     private val amEventFlow = flow {
         supervisorScope {
             runCatching {
@@ -70,9 +85,6 @@ class AMRemoteViewModel(serviceBaseUrl: String) : ViewModel() {
 
                 val response = amSubService.subscribeToEvents().await()
 
-                val moshi = Moshi.Builder().build()
-                val jsonAdapter = moshi.adapter(EventMessage::class.java).lenient()
-
                 response.use {
                     it.byteStream().bufferedReader().use { reader ->
                         while (coroutineContext.isActive) {
@@ -82,7 +94,7 @@ class AMRemoteViewModel(serviceBaseUrl: String) : ViewModel() {
                                 line.startsWith("data: ") -> {
                                     runCatching {
                                         val json = line.substringAfter("data: ")
-                                        val event = jsonAdapter.fromJson(json)!!
+                                        val event = eventMessageAdapter.fromJson(json)!!
                                         emit(event)
                                     }.onFailure {
                                         Log.e("AMRemote", "error reading player state", it)
@@ -127,18 +139,21 @@ class AMRemoteViewModel(serviceBaseUrl: String) : ViewModel() {
                     .catch {
                         handleConnectionError(it)
                     }
-                    .collectLatest { event ->
+                    .collect { event ->
                         Log.d("AMRemote", "event received - ${event.eventType}")
-                        Log.d(
-                            "AMRemote",
-                            "artwork - ${event.payload.artwork != null}; size = ${event.payload.artwork?.length ?: 0}"
-                        )
 
                         when (event.eventType) {
                             AMEventType.TRACK_CHANGE,
                             AMEventType.PLAYER_STATE_CHANGED -> {
+                                val payload = playerStateAdapter.fromJsonValue(event.payload)!!
+
+                                Log.d(
+                                    "AMRemote",
+                                    "artwork - ${payload.artwork != null}; hash = ${payload.artwork?.hashCode() ?: 0}"
+                                )
+
                                 val oldState = _playerState.value
-                                val newState = event.payload.toAMPlayerState()
+                                val newState = payload.toAMPlayerState()
 
                                 _playerState.update {
                                     if (event.eventType == AMEventType.PLAYER_STATE_CHANGED) {
@@ -173,6 +188,11 @@ class AMRemoteViewModel(serviceBaseUrl: String) : ViewModel() {
                                         _playerState.update { it.copy(artwork = null) }
                                     }
                                 }
+                            }
+
+                            AMEventType.ARTWORK_CHANGED -> {
+                                val artworkResponse = artworkAdapter.fromJsonValue(event.payload)
+                                _playerState.update { it.copy(artwork = artworkResponse?.toArtwork()) }
                             }
                         }
                     }
