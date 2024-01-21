@@ -10,6 +10,10 @@ import androidx.activity.viewModels
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.lifecycle.HasDefaultViewModelProviderFactory
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.lifecycleScope
 import com.thewizrd.mediacontroller.remote.services.background.AMControllerService
 import com.thewizrd.mediacontroller.remote.ui.theme.MediaControllerRemoteTheme
@@ -23,6 +27,14 @@ import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
     private val mDnsDiscoveryViewModel: BaseDiscoveryViewModel by viewModels<MDnsDiscoveryViewModel>()
+
+    private val customViewModelStoreOwner =
+        object : ViewModelStoreOwner, HasDefaultViewModelProviderFactory {
+            override val defaultViewModelProviderFactory: ViewModelProvider.Factory
+                get() = this@MainActivity.defaultViewModelProviderFactory
+
+            override val viewModelStore: ViewModelStore = ViewModelStore()
+        }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
@@ -40,7 +52,8 @@ class MainActivity : ComponentActivity() {
                 when (serviceState.discoveryState) {
                     DiscoveryState.DISCOVERED -> {
                         PlayerScreen(
-                            discoveryViewModel = mDnsDiscoveryViewModel
+                            discoveryViewModel = mDnsDiscoveryViewModel,
+                            viewModelStoreOwner = customViewModelStoreOwner
                         )
                     }
 
@@ -71,6 +84,7 @@ class MainActivity : ComponentActivity() {
     override fun onPause() {
         super.onPause()
         mDnsDiscoveryViewModel.stopDiscovery()
+        customViewModelStoreOwner.viewModelStore.clear()
         AMControllerService.stopServiceIfNeeded(applicationContext)
     }
 }

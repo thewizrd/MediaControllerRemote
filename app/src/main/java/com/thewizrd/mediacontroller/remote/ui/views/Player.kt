@@ -66,6 +66,8 @@ import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.core.graphics.ColorUtils
+import androidx.lifecycle.ViewModelStoreOwner
+import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.thewizrd.mediacontroller.remote.R
 import com.thewizrd.mediacontroller.remote.model.AppleMusicControlButtons
@@ -91,10 +93,13 @@ import java.util.concurrent.TimeUnit
 @Composable
 fun PlayerScreen(
     modifier: Modifier = Modifier,
-    discoveryViewModel: BaseDiscoveryViewModel
+    discoveryViewModel: BaseDiscoveryViewModel,
+    viewModelStoreOwner: ViewModelStoreOwner = LocalViewModelStoreOwner.current!!
 ) {
     val lifecycleOwner = LocalLifecycleOwner.current
-    val mediaCtrlrViewModel = viewModel<MediaControllerViewModel>()
+    val mediaCtrlrViewModel = viewModel<MediaControllerViewModel>(
+        viewModelStoreOwner = viewModelStoreOwner
+    )
 
     val playerState by mediaCtrlrViewModel.playerState.collectAsState()
     val controllerState by mediaCtrlrViewModel.controllerState.collectAsState()
@@ -125,6 +130,8 @@ fun PlayerScreen(
             if (controllerState == ControllerState.CONNECTED && !playerState.isPlaying && playerState.trackData == null) {
                 mediaCtrlrViewModel.releaseController()
             }
+
+            viewModelStoreOwner.viewModelStore.clear()
         }
     }
 }
