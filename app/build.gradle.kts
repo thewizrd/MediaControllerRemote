@@ -13,8 +13,8 @@ android {
         minSdk = 21
         targetSdk = 34
         // Version code format (targetSdk [xx], majorVersion[xx], minorVersion[xx], buildNum[xxx])
-        versionCode = 340100002
-        versionName = "1.0.2"
+        versionCode = 340100003
+        versionName = "1.0.3"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -54,11 +54,11 @@ android {
         }
     }
     compileOptions {
-        sourceCompatibility = JavaVersion.VERSION_1_8
-        targetCompatibility = JavaVersion.VERSION_1_8
+        sourceCompatibility = JavaVersion.VERSION_17
+        targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlinOptions {
-        jvmTarget = "1.8"
+    kotlin {
+        jvmToolchain(17)
     }
     buildFeatures {
         compose = true
