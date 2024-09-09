@@ -12,7 +12,8 @@ data class PlayerStateResponse(
     val artwork: String? = null,
     val trackData: TrackData? = null,
     val skipForwardEnabled: Boolean,
-    val isRadio: Boolean
+    val isRadio: Boolean,
+    val volumeState: VolumeState? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -41,4 +42,10 @@ data class ArtworkResponse(
 data class EventMessage(
     val eventType: String,
     val payload: Any
+)
+
+@JsonClass(generateAdapter = true)
+data class VolumeState(
+    val volume: Float,
+    val isMuted: Boolean
 )

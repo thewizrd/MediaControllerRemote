@@ -5,9 +5,9 @@ import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
@@ -21,8 +21,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.VolumeOff
+import androidx.compose.material.icons.automirrored.rounded.VolumeUp
 import androidx.compose.material.icons.rounded.PauseCircle
 import androidx.compose.material.icons.rounded.PlayCircleFilled
 import androidx.compose.material.icons.rounded.Repeat
@@ -38,6 +41,8 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Slider
+import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -45,16 +50,23 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.key
+import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.layout.ContentScale
-import androidx.compose.ui.platform.LocalLifecycleOwner
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
@@ -65,8 +77,10 @@ import androidx.compose.ui.tooling.preview.Devices
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.util.fastCoerceIn
 import androidx.core.graphics.ColorUtils
 import androidx.lifecycle.ViewModelStoreOwner
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
 import com.thewizrd.mediacontroller.remote.R
@@ -74,6 +88,7 @@ import com.thewizrd.mediacontroller.remote.model.AppleMusicControlButtons
 import com.thewizrd.mediacontroller.remote.model.MediaPlaybackAutoRepeatMode
 import com.thewizrd.mediacontroller.remote.model.PlayPauseStopButtonState
 import com.thewizrd.mediacontroller.remote.model.TrackData
+import com.thewizrd.mediacontroller.remote.model.VolumeState
 import com.thewizrd.mediacontroller.remote.model.getKey
 import com.thewizrd.mediacontroller.remote.ui.theme.MediaControllerRemoteTheme
 import com.thewizrd.mediacontroller.remote.ui.theme.MinContrastOfPrimaryVsSurface
@@ -109,6 +124,12 @@ fun PlayerScreen(
         playerState = playerState,
         commandHandler = { command ->
             mediaCtrlrViewModel.sendPlayerCommand(command)
+        },
+        onVolumeChanged = { volume ->
+            mediaCtrlrViewModel.updateVolume(volume)
+        },
+        onMuteChanged = { isMuted ->
+            mediaCtrlrViewModel.setMute(isMuted)
         }
     )
 
@@ -140,13 +161,70 @@ fun PlayerScreen(
 fun PlayerScreen(
     modifier: Modifier = Modifier,
     playerState: AMPlayerState,
-    commandHandler: (String) -> Unit = {}
+    commandHandler: (String) -> Unit = {},
+    onVolumeChanged: (Float) -> Unit = {},
+    onMuteChanged: (Boolean) -> Unit = {}
 ) {
+    val focusRequester = remember { FocusRequester() }
+    var keyVolume by remember {
+        mutableFloatStateOf(playerState.volumeState?.volume ?: 1f)
+    }
+
     Surface(modifier) {
         PlayerContent(
+            modifier = Modifier
+                .onKeyEvent { event ->
+                    when (event.key) {
+                        Key.VolumeUp -> {
+                            if (playerState.volumeState != null) {
+                                keyVolume = (keyVolume + 0.05f).fastCoerceIn(0f, 1f)
+                                onVolumeChanged(keyVolume)
+                                true
+                            } else {
+                                false
+                            }
+                        }
+
+                        Key.VolumeDown -> {
+                            if (playerState.volumeState != null) {
+                                keyVolume = (keyVolume - 0.05f).fastCoerceIn(0f, 1f)
+                                onVolumeChanged(keyVolume)
+                                true
+                            } else {
+                                false
+                            }
+                        }
+
+                        Key.VolumeMute -> {
+                            if (playerState.volumeState != null) {
+                                onMuteChanged(!playerState.volumeState.isMuted)
+                                true
+                            } else {
+                                false
+                            }
+                        }
+
+                        else -> false
+                    }
+                }
+                .focusRequester(focusRequester)
+                .focusable(),
             playerState = playerState,
-            commandHandler = commandHandler
+            commandHandler = commandHandler,
+            onVolumeChanged = onVolumeChanged,
+            onMuteChanged = onMuteChanged
         )
+
+        LaunchedEffect(Unit) {
+            focusRequester.requestFocus()
+        }
+
+        LaunchedEffect(playerState.volumeState?.volume) {
+            delay(1000)
+            if (isActive && playerState.volumeState != null) {
+                keyVolume = playerState.volumeState.volume
+            }
+        }
     }
 }
 
@@ -154,7 +232,9 @@ fun PlayerScreen(
 fun PlayerContent(
     modifier: Modifier = Modifier,
     playerState: AMPlayerState,
-    commandHandler: (String) -> Unit = {}
+    commandHandler: (String) -> Unit = {},
+    onVolumeChanged: (Float) -> Unit = {},
+    onMuteChanged: (Boolean) -> Unit = {}
 ) {
     PlayerDynamicTheme(playerState) {
         Column(
@@ -229,6 +309,15 @@ fun PlayerContent(
                         playerState = playerState,
                         commandHandler = commandHandler
                     )
+                    if (playerState.volumeState != null) {
+                        Spacer(modifier = Modifier.height(24.dp))
+                        PlayerVolume(
+                            volume = playerState.volumeState.volume,
+                            isMuted = playerState.volumeState.isMuted,
+                            onVolumeChanged = onVolumeChanged,
+                            onMuteChanged = onMuteChanged
+                        )
+                    }
                 }
                 Spacer(modifier = Modifier.weight(1f))
             }
@@ -328,7 +417,7 @@ private fun PlayerSlider(progress: Float = 0f, duration: Float = 1f) {
 
     LinearProgressIndicator(
         modifier = Modifier.fillMaxWidth(),
-        progress = indicatorProgress,
+        progress = { indicatorProgress },
         trackColor = Color(
             ColorUtils.blendARGB(
                 MaterialTheme.colorScheme.primary.toArgb(),
@@ -450,6 +539,76 @@ private fun PlayerButtons(
     }
 }
 
+@Composable
+private fun PlayerVolume(
+    modifier: Modifier = Modifier,
+    buttonSize: Dp = 32.dp,
+    volume: Float,
+    isMuted: Boolean = false,
+    onVolumeChanged: (Float) -> Unit = {},
+    onMuteChanged: (Boolean) -> Unit = {}
+) {
+    Row(
+        modifier = modifier
+            .widthIn(max = 600.dp)
+            .fillMaxWidth(fraction = 0.5f),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
+    ) {
+        val buttonsModifier = Modifier
+            .size(buttonSize)
+            .clip(MaterialTheme.shapes.small)
+            .semantics { role = Role.Button }
+        var sliderProgress by remember { mutableFloatStateOf(volume) }
+        Image(
+            imageVector = if (isMuted) {
+                Icons.AutoMirrored.Rounded.VolumeOff
+            } else {
+                Icons.AutoMirrored.Rounded.VolumeUp
+            },
+            contentDescription = "Mute",
+            contentScale = ContentScale.Fit,
+            colorFilter = ColorFilter.tint(LocalContentColor.current),
+            modifier = buttonsModifier.clickable { onMuteChanged(!isMuted) }
+        )
+        Slider(
+            modifier = Modifier.weight(1f, fill = true),
+            value = sliderProgress,
+            onValueChange = {
+                sliderProgress = it
+            },
+            valueRange = 0f..1f,
+            steps = 10,
+            onValueChangeFinished = {
+                onVolumeChanged(sliderProgress)
+            },
+            colors = SliderDefaults.colors(
+                activeTrackColor = Color(
+                    ColorUtils.blendARGB(
+                        MaterialTheme.colorScheme.primary.toArgb(),
+                        Color.Black.toArgb(),
+                        0.25f
+                    )
+                ),
+                activeTickColor = Color(
+                    ColorUtils.blendARGB(
+                        MaterialTheme.colorScheme.primary.toArgb(),
+                        Color.White.toArgb(),
+                        0.25f
+                    )
+                )
+            )
+        )
+
+        LaunchedEffect(volume) {
+            delay(1000)
+            if (isActive) {
+                sliderProgress = volume
+            }
+        }
+    }
+}
+
 /**
  * Theme that updates the colors dynamically depending on the image
  * Source: Jetcaster (https://github.com/android/compose-samples/blob/main/Jetcaster/app/src/main/java/com/example/jetcaster/ui/player/PlayerScreen.kt)
@@ -498,11 +657,12 @@ private fun PreviewPlayerContent() {
             album = "Album",
             duration = TimeUnit.MINUTES.toSeconds(3).toInt(),
             progress = TimeUnit.MINUTES.toSeconds(1).toInt()
-        )
+        ),
+        volumeState = VolumeState(0.5f, isMuted = false)
     )
 
     MediaControllerRemoteTheme(darkTheme = true) {
-        BoxWithConstraints {
+        Box {
             PlayerScreen(playerState = playerState)
         }
     }

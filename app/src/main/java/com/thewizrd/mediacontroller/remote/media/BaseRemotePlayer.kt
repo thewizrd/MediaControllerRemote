@@ -137,7 +137,7 @@ abstract class BaseRemotePlayer : BasePlayer() {
     override fun getDeviceInfo(): DeviceInfo =
         DeviceInfo.Builder(DeviceInfo.PLAYBACK_TYPE_REMOTE).build()
 
-    override fun getDeviceVolume(): Int = 0
+    override fun getDeviceVolume(): Int = 100
     override fun setDeviceVolume(volume: Int) {}
     override fun setDeviceVolume(volume: Int, flags: Int) {}
     override fun isDeviceMuted(): Boolean = false

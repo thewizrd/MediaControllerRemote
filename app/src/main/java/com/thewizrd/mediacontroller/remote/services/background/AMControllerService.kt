@@ -16,6 +16,7 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import androidx.annotation.OptIn
+import androidx.compose.ui.util.fastCoerceIn
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
@@ -23,6 +24,7 @@ import androidx.core.graphics.drawable.IconCompat
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
 import androidx.media3.common.C
+import androidx.media3.common.DeviceInfo
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.Player.Commands
@@ -372,6 +374,13 @@ class AMControllerService : CustomMediaControllerService() {
                 .add(Player.COMMAND_GET_TIMELINE)
                 .add(Player.COMMAND_GET_CURRENT_MEDIA_ITEM)
                 .add(Player.COMMAND_RELEASE)
+                .add(Player.COMMAND_GET_DEVICE_VOLUME)
+                .add(Player.COMMAND_SET_DEVICE_VOLUME)
+                .add(Player.COMMAND_SET_DEVICE_VOLUME_WITH_FLAGS)
+                .add(Player.COMMAND_GET_VOLUME)
+                .add(Player.COMMAND_SET_VOLUME)
+                .add(Player.COMMAND_ADJUST_DEVICE_VOLUME)
+                .add(Player.COMMAND_ADJUST_DEVICE_VOLUME_WITH_FLAGS)
                 .build()
         }
 
@@ -439,6 +448,71 @@ class AMControllerService : CustomMediaControllerService() {
                     else -> {}
                 }
             }
+        }
+
+        override fun getVolume(): Float {
+            return playerState?.volumeState?.volume ?: super.getVolume()
+        }
+
+        override fun setVolume(volume: Float) {
+            scope.launch {
+                amRemoteViewModel.value.updateVolume(volume)
+            }
+        }
+
+        override fun getDeviceInfo(): DeviceInfo {
+            return DeviceInfo.Builder(DeviceInfo.PLAYBACK_TYPE_REMOTE)
+                .setMinVolume(0)
+                .setMaxVolume(100)
+                .build()
+        }
+
+        override fun getDeviceVolume(): Int {
+            return playerState?.volumeState?.volume?.times(100)?.toInt() ?: super.getDeviceVolume()
+        }
+
+        @Deprecated("Deprecated in Java")
+        override fun setDeviceVolume(volume: Int) {
+            scope.launch {
+                amRemoteViewModel.value.updateVolume(volume / 100f)
+            }
+        }
+
+        override fun setDeviceVolume(volume: Int, flags: Int) {
+            deviceVolume = volume
+        }
+
+        override fun isDeviceMuted(): Boolean {
+            return playerState?.volumeState?.isMuted ?: super.isDeviceMuted()
+        }
+
+        @Deprecated("Deprecated in Java")
+        override fun setDeviceMuted(muted: Boolean) {
+            scope.launch {
+                amRemoteViewModel.value.setMute(muted)
+            }
+        }
+
+        override fun setDeviceMuted(muted: Boolean, flags: Int) {
+            isDeviceMuted = muted
+        }
+
+        @Deprecated("Deprecated in Java", ReplaceWith("increaseDeviceVolume(0)"))
+        override fun increaseDeviceVolume() {
+            volume = volume.plus(0.1f).fastCoerceIn(0f, 1f)
+        }
+
+        override fun increaseDeviceVolume(flags: Int) {
+            increaseDeviceVolume()
+        }
+
+        @Deprecated("Deprecated in Java", ReplaceWith("decreaseDeviceVolume(0)"))
+        override fun decreaseDeviceVolume() {
+            volume = volume.minus(0.1f).fastCoerceIn(0f, 1f)
+        }
+
+        override fun decreaseDeviceVolume(flags: Int) {
+            decreaseDeviceVolume()
         }
 
         override fun stop() {
@@ -552,6 +626,14 @@ class AMControllerService : CustomMediaControllerService() {
                             repeatMode = repeatMode
                         )
                     )
+                }
+                if (newState.volumeState != oldState?.volumeState) {
+                    listeners.queueEvent(Player.EVENT_DEVICE_VOLUME_CHANGED) {
+                        it.onDeviceVolumeChanged(deviceVolume, isDeviceMuted)
+                    }
+                    listeners.queueEvent(Player.EVENT_VOLUME_CHANGED) {
+                        it.onVolumeChanged(volume)
+                    }
                 }
                 listeners.flushEvents()
             }

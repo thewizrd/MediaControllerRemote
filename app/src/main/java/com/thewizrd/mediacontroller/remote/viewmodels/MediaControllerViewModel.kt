@@ -2,6 +2,7 @@ package com.thewizrd.mediacontroller.remote.viewmodels
 
 import android.app.Application
 import android.content.ComponentName
+import androidx.annotation.FloatRange
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import androidx.media3.common.MediaMetadata
@@ -14,6 +15,7 @@ import com.thewizrd.mediacontroller.remote.model.AppleMusicControlButtons
 import com.thewizrd.mediacontroller.remote.model.MediaPlaybackAutoRepeatMode
 import com.thewizrd.mediacontroller.remote.model.PlayPauseStopButtonState
 import com.thewizrd.mediacontroller.remote.model.TrackData
+import com.thewizrd.mediacontroller.remote.model.VolumeState
 import com.thewizrd.mediacontroller.remote.services.background.AMControllerService
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -79,14 +81,10 @@ class MediaControllerViewModel(private val ctx: Application) : AndroidViewModel(
     }
 
     private fun updatePlayerState() {
-        if (controller == null || controller?.mediaItemCount == 0) {
-            _playerState.update {
-                it.copy(trackData = null, artwork = null)
-            }
-        } else {
-            val mediaMetadata = controller?.mediaMetadata
+        controller?.takeIf { it.mediaItemCount > 0 }?.let { controller ->
+            val mediaMetadata = controller.mediaMetadata
 
-            if (mediaMetadata == null || mediaMetadata == MediaMetadata.EMPTY) {
+            if (mediaMetadata == MediaMetadata.EMPTY) {
                 _playerState.update {
                     it.copy(trackData = null, artwork = null)
                 }
@@ -94,29 +92,40 @@ class MediaControllerViewModel(private val ctx: Application) : AndroidViewModel(
                 _playerState.update {
                     it.copy(
                         trackData = TrackData(
-                            duration = controller?.duration?.div(1000)?.toInt() ?: 0,
+                            duration = controller.duration.div(1000).toInt(),
                             name = mediaMetadata.title?.toString(),
                             artist = mediaMetadata.artist?.toString(),
                             album = mediaMetadata.albumTitle?.toString(),
-                            progress = controller?.contentPosition?.div(1000)?.toInt() ?: 0,
+                            progress = controller.contentPosition.div(1000).toInt(),
                         ),
                         artwork = Artwork(mediaMetadata.artworkData),
-                        isPlaying = controller?.isPlaying == true,
-                        playPauseStopButtonState = when (controller?.isPlaying) {
+                        isPlaying = controller.isPlaying,
+                        playPauseStopButtonState = when (controller.isPlaying) {
                             true -> PlayPauseStopButtonState.PAUSE
                             else -> PlayPauseStopButtonState.PLAY
                         },
-                        skipBackEnabled = controller?.isCommandAvailable(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM) == true,
-                        skipForwardEnabled = controller?.isCommandAvailable(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM) == true,
-                        shuffleEnabled = controller?.shuffleModeEnabled == true,
-                        repeatMode = when (controller?.repeatMode) {
+                        skipBackEnabled = controller.isCommandAvailable(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM),
+                        skipForwardEnabled = controller.isCommandAvailable(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM),
+                        shuffleEnabled = controller.shuffleModeEnabled,
+                        repeatMode = when (controller.repeatMode) {
                             Player.REPEAT_MODE_ONE -> MediaPlaybackAutoRepeatMode.TRACK
                             Player.REPEAT_MODE_ALL -> MediaPlaybackAutoRepeatMode.LIST
                             else -> MediaPlaybackAutoRepeatMode.NONE
                         },
-                        isRadio = controller?.isCurrentMediaItemLive == true
+                        isRadio = controller.isCurrentMediaItemLive,
+                        volumeState = if (controller.isCommandAvailable(Player.COMMAND_GET_DEVICE_VOLUME)) {
+                            VolumeState(controller.deviceVolume / 100f, controller.isDeviceMuted)
+                        } else if (controller.isCommandAvailable(Player.COMMAND_GET_VOLUME)) {
+                            VolumeState(controller.volume, controller.volume == 0f)
+                        } else {
+                            null
+                        }
                     )
                 }
+            }
+        } ?: run {
+            _playerState.update {
+                it.copy(trackData = null, artwork = null)
             }
         }
     }
@@ -156,6 +165,14 @@ class MediaControllerViewModel(private val ctx: Application) : AndroidViewModel(
                 )
             }
         }
+    }
+
+    fun updateVolume(@FloatRange(from = 0.0, to = 1.0) volume: Float) {
+        controller?.volume = volume
+    }
+
+    fun setMute(isMuted: Boolean) {
+        controller?.isDeviceMuted = isMuted
     }
 
     private val mediaControllerListener = object : Player.Listener {
@@ -200,6 +217,18 @@ class MediaControllerViewModel(private val ctx: Application) : AndroidViewModel(
                                 else -> MediaPlaybackAutoRepeatMode.NONE
                             }
                         )
+                    }
+                }
+
+                if (events.containsAny(Player.EVENT_DEVICE_VOLUME_CHANGED)) {
+                    _playerState.update {
+                        it.copy(volumeState = VolumeState(player.volume, player.isDeviceMuted))
+                    }
+                }
+
+                if (events.containsAny(Player.EVENT_VOLUME_CHANGED)) {
+                    _playerState.update {
+                        it.copy(volumeState = VolumeState(player.volume, player.isDeviceMuted))
                     }
                 }
             }

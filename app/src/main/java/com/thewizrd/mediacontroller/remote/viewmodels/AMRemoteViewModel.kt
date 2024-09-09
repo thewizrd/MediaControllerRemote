@@ -9,6 +9,7 @@ import com.thewizrd.mediacontroller.remote.model.AMRemoteCommand
 import com.thewizrd.mediacontroller.remote.model.ArtworkResponse
 import com.thewizrd.mediacontroller.remote.model.EventMessage
 import com.thewizrd.mediacontroller.remote.model.PlayerStateResponse
+import com.thewizrd.mediacontroller.remote.model.VolumeState
 import com.thewizrd.mediacontroller.remote.model.getKey
 import com.thewizrd.mediacontroller.remote.model.http.createRetrofitBuilder
 import com.thewizrd.mediacontroller.remote.services.AMRemoteService
@@ -67,6 +68,10 @@ class AMRemoteViewModel(serviceBaseUrl: String) : ViewModel() {
 
     private val artworkAdapter by lazy {
         moshi.adapter(ArtworkResponse::class.java).lenient()
+    }
+
+    private val volumeAdapter by lazy {
+        moshi.adapter(VolumeState::class.java).lenient()
     }
 
     private val amEventFlow = flow {
@@ -194,6 +199,11 @@ class AMRemoteViewModel(serviceBaseUrl: String) : ViewModel() {
                                 val artworkResponse = artworkAdapter.fromJsonValue(event.payload)
                                 _playerState.update { it.copy(artwork = artworkResponse?.toArtwork()) }
                             }
+
+                            AMEventType.VOLUME_CHANGED -> {
+                                val volumeState = volumeAdapter.fromJsonValue(event.payload)
+                                _playerState.update { it.copy(volumeState = volumeState) }
+                            }
                         }
                     }
             }
@@ -243,6 +253,24 @@ class AMRemoteViewModel(serviceBaseUrl: String) : ViewModel() {
             amRemoteService.sendPlayerCommand(command).await()
         }.onFailure {
             Log.e("AMRemote", "error sending command", it)
+            handleConnectionError(it)
+        }
+    }
+
+    suspend fun updateVolume(volume: Float) = withContext(Dispatchers.IO) {
+        runCatching {
+            amRemoteService.updateVolume(volume).await()
+        }.onFailure {
+            Log.e("AMRemote", "error updating volume", it)
+            handleConnectionError(it)
+        }
+    }
+
+    suspend fun setMute(isMuted: Boolean) = withContext(Dispatchers.IO) {
+        runCatching {
+            amRemoteService.setMute(isMuted).await()
+        }.onFailure {
+            Log.e("AMRemote", "error setting mute", it)
             handleConnectionError(it)
         }
     }

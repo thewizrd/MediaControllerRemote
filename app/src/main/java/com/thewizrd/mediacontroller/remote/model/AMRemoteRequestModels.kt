@@ -37,4 +37,5 @@ object AMEventType {
     const val TRACK_CHANGE = "TrackChange"
     const val PLAYER_STATE_CHANGED = "PlayerStateChanged"
     const val ARTWORK_CHANGED = "ArtworkChanged"
+    const val VOLUME_CHANGED = "VolumeChanged"
 }

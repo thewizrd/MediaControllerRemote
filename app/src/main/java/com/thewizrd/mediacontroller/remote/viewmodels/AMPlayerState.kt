@@ -8,6 +8,7 @@ import com.thewizrd.mediacontroller.remote.model.MediaPlaybackAutoRepeatMode
 import com.thewizrd.mediacontroller.remote.model.PlayPauseStopButtonState
 import com.thewizrd.mediacontroller.remote.model.PlayerStateResponse
 import com.thewizrd.mediacontroller.remote.model.TrackData
+import com.thewizrd.mediacontroller.remote.model.VolumeState
 
 data class AMPlayerState(
     val isPlaying: Boolean = false,
@@ -18,7 +19,8 @@ data class AMPlayerState(
     val artwork: Artwork? = null,
     val trackData: TrackData? = null,
     val skipForwardEnabled: Boolean = false,
-    val isRadio: Boolean = false
+    val isRadio: Boolean = false,
+    val volumeState: VolumeState? = null
 )
 
 fun PlayerStateResponse.toAMPlayerState(): AMPlayerState {
@@ -31,7 +33,8 @@ fun PlayerStateResponse.toAMPlayerState(): AMPlayerState {
         trackData = trackData,
         skipForwardEnabled = skipForwardEnabled,
         artwork = Artwork(artwork?.let { Base64.decode(it, Base64.DEFAULT) }),
-        isRadio = isRadio
+        isRadio = isRadio,
+        volumeState = volumeState
     )
 }
 

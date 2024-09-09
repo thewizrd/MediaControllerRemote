@@ -29,6 +29,12 @@ interface AMRemoteService {
     @GET("api/am-remote/subscribe")
     @Streaming
     fun subscribeToEvents(): Call<ResponseBody>
+
+    @POST("api/am-remote/volume")
+    fun updateVolume(@Body volume: Float): Call<Unit>
+
+    @POST("api/am-remote/mute")
+    fun setMute(@Body mute: Boolean): Call<Unit>
 }
 
 fun createAMRemoteService(serviceBaseUrl: String): AMRemoteService {
