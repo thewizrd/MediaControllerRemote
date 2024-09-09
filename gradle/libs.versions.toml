@@ -1,0 +1,73 @@
+[versions]
+# @keep
+compileSdkVersion = "34"
+# @keep
+targetSdkVersion = "34"
+# @keep
+minSdkVersion = "21"
+
+kspVersion = "1.9.25-1.0.20"
+kotlinVersion = "1.9.25"
+
+androidGradlePluginVersion = "8.6.0"
+# @keep
+composeCompilerVersion = "1.5.15"
+composeBomVersion = "2024.09.00"
+
+activityComposeVersion = "1.9.2"
+appcompatVersion = "1.7.0"
+converterMoshiVersion = "2.11.0"
+coreKtxVersion = "1.13.1"
+coreSplashscreenVersion = "1.0.1"
+datastorePreferencesVersion = "1.1.1"
+espressoCoreVersion = "3.6.1"
+androidxJunitVersion = "1.2.1"
+junitVersion = "4.13.2"
+kotlinxCoroutinesGuavaVersion = "1.8.1"
+kotlinxCoroutinesRx2Version = "1.8.1"
+lifecycleVersion = "2.8.5"
+media3SessionVersion = "1.4.1"
+mediaVersion = "1.7.0"
+moshiKotlinCodegenVersion = "1.15.1"
+moshiVersion = "1.15.1"
+paletteKtxVersion = "1.0.0"
+retrofitVersion = "2.11.0"
+rx2dnssdVersion = "0.9.17"
+
+[libraries]
+androidx-activity-compose = { module = "androidx.activity:activity-compose", version.ref = "activityComposeVersion" }
+androidx-appcompat = { module = "androidx.appcompat:appcompat", version.ref = "appcompatVersion" }
+androidx-compose-bom = { module = "androidx.compose:compose-bom", version.ref = "composeBomVersion" }
+androidx-core-ktx = { module = "androidx.core:core-ktx", version.ref = "coreKtxVersion" }
+androidx-core-splashscreen = { module = "androidx.core:core-splashscreen", version.ref = "coreSplashscreenVersion" }
+androidx-datastore-preferences = { module = "androidx.datastore:datastore-preferences", version.ref = "datastorePreferencesVersion" }
+androidx-espresso-core = { module = "androidx.test.espresso:espresso-core", version.ref = "espressoCoreVersion" }
+androidx-ext-junit = { module = "androidx.test.ext:junit", version.ref = "androidxJunitVersion" }
+androidx-lifecycle-runtime-ktx = { module = "androidx.lifecycle:lifecycle-runtime-ktx", version.ref = "lifecycleVersion" }
+androidx-lifecycle-service = { module = "androidx.lifecycle:lifecycle-service", version.ref = "lifecycleVersion" }
+androidx-lifecycle-viewmodel-compose = { module = "androidx.lifecycle:lifecycle-viewmodel-compose", version.ref = "lifecycleVersion" }
+androidx-compose-material3 = { module = "androidx.compose.material3:material3" }
+androidx-compose-material-icons-extended = { module = "androidx.compose.material:material-icons-extended" }
+androidx-media = { module = "androidx.media:media", version.ref = "mediaVersion" }
+androidx-media3-session = { module = "androidx.media3:media3-session", version.ref = "media3SessionVersion" }
+androidx-media3-ui = { module = "androidx.media3:media3-ui", version.ref = "media3SessionVersion" }
+androidx-palette-ktx = { module = "androidx.palette:palette-ktx", version.ref = "paletteKtxVersion" }
+androidx-compose-ui = { module = "androidx.compose.ui:ui" }
+androidx-compose-ui-graphics = { module = "androidx.compose.ui:ui-graphics" }
+androidx-compose-ui-tooling-preview = { module = "androidx.compose.ui:ui-tooling-preview" }
+androidx-compose-ui-test-junit4 = { module = "androidx.compose.ui:ui-test-junit4" }
+androidx-compose-ui-test-manifest = { module = "androidx.compose.ui:ui-test-manifest" }
+androidx-compose-ui-tooling = { module = "androidx.compose.ui:ui-tooling" }
+moshi = { module = "com.squareup.moshi:moshi", version.ref = "moshiVersion" }
+moshi-kotlin-codegen = { module = "com.squareup.moshi:moshi-kotlin-codegen", version.ref = "moshiKotlinCodegenVersion" }
+retrofit-converter-moshi = { module = "com.squareup.retrofit2:converter-moshi", version.ref = "converterMoshiVersion" }
+junit = { module = "junit:junit", version.ref = "junitVersion" }
+kotlinx-coroutines-guava = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-guava", version.ref = "kotlinxCoroutinesGuavaVersion" }
+kotlinx-coroutines-rx2 = { module = "org.jetbrains.kotlinx:kotlinx-coroutines-rx2", version.ref = "kotlinxCoroutinesRx2Version" }
+retrofit = { module = "com.squareup.retrofit2:retrofit", version.ref = "retrofitVersion" }
+rx2dnssd = { module = "com.github.andriydruk:rx2dnssd", version.ref = "rx2dnssdVersion" }
+
+[plugins]
+android-gradle-plugin = { id = "com.android.application", version.ref = "androidGradlePluginVersion" }
+kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlinVersion" }
+ksp = { id = "com.google.devtools.ksp", version.ref = "kspVersion" }
