@@ -381,6 +381,11 @@ class AMControllerService : CustomMediaControllerService() {
                 .add(Player.COMMAND_SET_VOLUME)
                 .add(Player.COMMAND_ADJUST_DEVICE_VOLUME)
                 .add(Player.COMMAND_ADJUST_DEVICE_VOLUME_WITH_FLAGS)
+                .apply {
+                    if (playerState?.seekEnabled == true) {
+                        add(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
+                    }
+                }
                 .build()
         }
 
@@ -443,6 +448,12 @@ class AMControllerService : CustomMediaControllerService() {
                     COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
                     COMMAND_SEEK_TO_PREVIOUS -> {
                         amRemoteViewModel.value.sendCommand(AppleMusicControlButtons.SKIPBACK)
+                    }
+
+                    COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM -> {
+                        amRemoteViewModel.value.updatePlaybackPosition(
+                            positionMs.toDouble().div(1000)
+                        )
                     }
 
                     else -> {}

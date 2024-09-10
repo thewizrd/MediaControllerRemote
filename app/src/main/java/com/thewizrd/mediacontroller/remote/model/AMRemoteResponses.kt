@@ -12,6 +12,7 @@ data class PlayerStateResponse(
     val artwork: String? = null,
     val trackData: TrackData? = null,
     val skipForwardEnabled: Boolean,
+    val seekEnabled: Boolean,
     val isRadio: Boolean,
     val volumeState: VolumeState? = null
 )

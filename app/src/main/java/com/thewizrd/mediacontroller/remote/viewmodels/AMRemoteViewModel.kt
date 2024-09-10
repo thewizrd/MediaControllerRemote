@@ -275,6 +275,15 @@ class AMRemoteViewModel(serviceBaseUrl: String) : ViewModel() {
         }
     }
 
+    suspend fun updatePlaybackPosition(positionInSeconds: Double) = withContext(Dispatchers.IO) {
+        runCatching {
+            amRemoteService.updatePlaybackPosition(positionInSeconds).await()
+        }.onFailure {
+            Log.e("AMRemote", "error setting playback position", it)
+            handleConnectionError(it)
+        }
+    }
+
     private fun handleConnectionError(ex: Throwable) {
         if (ex is IOException) {
             _connectionErrors.tryEmit(ex)

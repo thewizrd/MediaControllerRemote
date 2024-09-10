@@ -130,6 +130,9 @@ fun PlayerScreen(
         },
         onMuteChanged = { isMuted ->
             mediaCtrlrViewModel.setMute(isMuted)
+        },
+        onPositionChanged = { position ->
+            mediaCtrlrViewModel.updatePlayerPosition(position.toLong() * 1000)
         }
     )
 
@@ -163,7 +166,8 @@ fun PlayerScreen(
     playerState: AMPlayerState,
     commandHandler: (String) -> Unit = {},
     onVolumeChanged: (Float) -> Unit = {},
-    onMuteChanged: (Boolean) -> Unit = {}
+    onMuteChanged: (Boolean) -> Unit = {},
+    onPositionChanged: (Float) -> Unit = {}
 ) {
     val focusRequester = remember { FocusRequester() }
     var keyVolume by remember {
@@ -212,7 +216,8 @@ fun PlayerScreen(
             playerState = playerState,
             commandHandler = commandHandler,
             onVolumeChanged = onVolumeChanged,
-            onMuteChanged = onMuteChanged
+            onMuteChanged = onMuteChanged,
+            onPositionChanged = onPositionChanged
         )
 
         LaunchedEffect(Unit) {
@@ -234,7 +239,8 @@ fun PlayerContent(
     playerState: AMPlayerState,
     commandHandler: (String) -> Unit = {},
     onVolumeChanged: (Float) -> Unit = {},
-    onMuteChanged: (Boolean) -> Unit = {}
+    onMuteChanged: (Boolean) -> Unit = {},
+    onPositionChanged: (Float) -> Unit = {}
 ) {
     PlayerDynamicTheme(playerState) {
         Column(
@@ -300,8 +306,10 @@ fun PlayerContent(
                         }
                     } else {
                         PlayerSlider(
+                            isSeekEnabled = playerState.seekEnabled,
                             progress = playerState.trackData?.progress?.toFloat() ?: 0f,
-                            duration = (playerState.trackData?.duration ?: 1).toFloat()
+                            duration = (playerState.trackData?.duration ?: 1).toFloat(),
+                            onPositionChanged = onPositionChanged
                         )
                     }
                     PlayerButtons(
@@ -408,32 +416,76 @@ private fun PlayerMetadata(
 }
 
 @Composable
-private fun PlayerSlider(progress: Float = 0f, duration: Float = 1f) {
+private fun PlayerSlider(
+    isSeekEnabled: Boolean = false,
+    progress: Float = 0f,
+    duration: Float = 1f,
+    onPositionChanged: (Float) -> Unit = {}
+) {
     val indicatorProgress: Float = if (duration > 0f && duration >= progress) {
         progress / duration
     } else {
         0f
     }
 
-    LinearProgressIndicator(
-        modifier = Modifier.fillMaxWidth(),
-        progress = { indicatorProgress },
-        trackColor = Color(
-            ColorUtils.blendARGB(
-                MaterialTheme.colorScheme.primary.toArgb(),
-                Color.Black.toArgb(),
-                0.25f
+    if (isSeekEnabled && duration > 0f && duration >= progress) {
+        var sliderProgress by remember { mutableFloatStateOf(progress) }
+
+        Slider(
+            modifier = Modifier.fillMaxWidth(),
+            value = sliderProgress,
+            onValueChange = {
+                sliderProgress = it
+            },
+            valueRange = 0f..duration,
+            onValueChangeFinished = {
+                onPositionChanged(sliderProgress)
+            },
+            colors = SliderDefaults.colors(
+                activeTrackColor = Color(
+                    ColorUtils.blendARGB(
+                        MaterialTheme.colorScheme.primary.toArgb(),
+                        Color.Black.toArgb(),
+                        0.25f
+                    )
+                ),
+                activeTickColor = Color(
+                    ColorUtils.blendARGB(
+                        MaterialTheme.colorScheme.primary.toArgb(),
+                        Color.White.toArgb(),
+                        0.25f
+                    )
+                )
             )
-        ),
-        color = Color(
-            ColorUtils.blendARGB(
-                MaterialTheme.colorScheme.primary.toArgb(),
-                Color.White.toArgb(),
-                0.25f
-            )
-        ),
-        strokeCap = StrokeCap.Round
-    )
+        )
+
+        LaunchedEffect(progress, duration) {
+            delay(500)
+            if (isActive) {
+                sliderProgress = progress
+            }
+        }
+    } else {
+        LinearProgressIndicator(
+            modifier = Modifier.fillMaxWidth(),
+            progress = { indicatorProgress },
+            trackColor = Color(
+                ColorUtils.blendARGB(
+                    MaterialTheme.colorScheme.primary.toArgb(),
+                    Color.Black.toArgb(),
+                    0.25f
+                )
+            ),
+            color = Color(
+                ColorUtils.blendARGB(
+                    MaterialTheme.colorScheme.primary.toArgb(),
+                    Color.White.toArgb(),
+                    0.25f
+                )
+            ),
+            strokeCap = StrokeCap.Round
+        )
+    }
 }
 
 @Composable
@@ -651,6 +703,7 @@ private fun PreviewPlayerContent() {
         repeatMode = MediaPlaybackAutoRepeatMode.TRACK,
         skipBackEnabled = true,
         skipForwardEnabled = true,
+        seekEnabled = true,
         trackData = TrackData(
             name = "Song Title",
             artist = "Artist",

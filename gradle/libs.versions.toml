@@ -26,7 +26,7 @@ junitVersion = "4.13.2"
 kotlinxCoroutinesGuavaVersion = "1.8.1"
 kotlinxCoroutinesRx2Version = "1.8.1"
 lifecycleVersion = "2.8.5"
-media3SessionVersion = "1.4.1"
+media3Version = "1.4.1"
 mediaVersion = "1.7.0"
 moshiKotlinCodegenVersion = "1.15.1"
 moshiVersion = "1.15.1"
@@ -49,8 +49,8 @@ androidx-lifecycle-viewmodel-compose = { module = "androidx.lifecycle:lifecycle-
 androidx-compose-material3 = { module = "androidx.compose.material3:material3" }
 androidx-compose-material-icons-extended = { module = "androidx.compose.material:material-icons-extended" }
 androidx-media = { module = "androidx.media:media", version.ref = "mediaVersion" }
-androidx-media3-session = { module = "androidx.media3:media3-session", version.ref = "media3SessionVersion" }
-androidx-media3-ui = { module = "androidx.media3:media3-ui", version.ref = "media3SessionVersion" }
+androidx-media3-session = { module = "androidx.media3:media3-session", version.ref = "media3Version" }
+androidx-media3-ui = { module = "androidx.media3:media3-ui", version.ref = "media3Version" }
 androidx-palette-ktx = { module = "androidx.palette:palette-ktx", version.ref = "paletteKtxVersion" }
 androidx-compose-ui = { module = "androidx.compose.ui:ui" }
 androidx-compose-ui-graphics = { module = "androidx.compose.ui:ui-graphics" }

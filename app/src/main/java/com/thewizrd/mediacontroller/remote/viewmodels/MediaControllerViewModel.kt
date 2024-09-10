@@ -107,6 +107,7 @@ class MediaControllerViewModel(private val ctx: Application) : AndroidViewModel(
                         skipBackEnabled = controller.isCommandAvailable(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM),
                         skipForwardEnabled = controller.isCommandAvailable(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM),
                         shuffleEnabled = controller.shuffleModeEnabled,
+                        seekEnabled = controller.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM),
                         repeatMode = when (controller.repeatMode) {
                             Player.REPEAT_MODE_ONE -> MediaPlaybackAutoRepeatMode.TRACK
                             Player.REPEAT_MODE_ALL -> MediaPlaybackAutoRepeatMode.LIST
@@ -173,6 +174,10 @@ class MediaControllerViewModel(private val ctx: Application) : AndroidViewModel(
 
     fun setMute(isMuted: Boolean) {
         controller?.isDeviceMuted = isMuted
+    }
+
+    fun updatePlayerPosition(positionMs: Long) {
+        controller?.seekTo(positionMs)
     }
 
     private val mediaControllerListener = object : Player.Listener {

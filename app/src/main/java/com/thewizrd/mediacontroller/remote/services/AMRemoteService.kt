@@ -35,6 +35,9 @@ interface AMRemoteService {
 
     @POST("api/am-remote/mute")
     fun setMute(@Body mute: Boolean): Call<Unit>
+
+    @POST("api/am-remote/playbackPosition")
+    fun updatePlaybackPosition(@Body positionInSeconds: Double): Call<Unit>
 }
 
 fun createAMRemoteService(serviceBaseUrl: String): AMRemoteService {

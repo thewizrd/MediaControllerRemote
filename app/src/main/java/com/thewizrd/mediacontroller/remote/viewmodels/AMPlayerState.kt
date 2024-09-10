@@ -19,6 +19,7 @@ data class AMPlayerState(
     val artwork: Artwork? = null,
     val trackData: TrackData? = null,
     val skipForwardEnabled: Boolean = false,
+    val seekEnabled: Boolean = false,
     val isRadio: Boolean = false,
     val volumeState: VolumeState? = null
 )
@@ -30,6 +31,7 @@ fun PlayerStateResponse.toAMPlayerState(): AMPlayerState {
         repeatMode = repeatMode,
         shuffleEnabled = shuffleEnabled,
         skipBackEnabled = skipBackEnabled,
+        seekEnabled = seekEnabled,
         trackData = trackData,
         skipForwardEnabled = skipForwardEnabled,
         artwork = Artwork(artwork?.let { Base64.decode(it, Base64.DEFAULT) }),
