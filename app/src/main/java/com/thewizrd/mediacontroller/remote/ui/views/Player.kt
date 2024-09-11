@@ -1,3 +1,5 @@
+@file:OptIn(ExperimentalMaterial3Api::class)
+
 package com.thewizrd.mediacontroller.remote.ui.views
 
 import android.graphics.Bitmap
@@ -6,6 +8,9 @@ import androidx.compose.foundation.Image
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.interaction.collectIsDraggedAsState
+import androidx.compose.foundation.interaction.collectIsPressedAsState
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
@@ -38,19 +43,25 @@ import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
+import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.TooltipBox
+import androidx.compose.material3.TooltipDefaults
+import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -67,6 +78,7 @@ import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
@@ -104,6 +116,7 @@ import com.thewizrd.mediacontroller.remote.viewmodels.MediaControllerViewModel.C
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import java.util.concurrent.TimeUnit
+import kotlin.math.roundToInt
 
 @Composable
 fun PlayerScreen(
@@ -428,63 +441,106 @@ private fun PlayerSlider(
         0f
     }
 
-    if (isSeekEnabled && duration > 0f && duration >= progress) {
-        var sliderProgress by remember { mutableFloatStateOf(progress) }
+    Column(modifier = Modifier.fillMaxWidth()) {
+        if (isSeekEnabled && duration > 0f && duration >= progress) {
+            val interactionSource = remember { MutableInteractionSource() }
+            val isPressed by interactionSource.collectIsPressedAsState()
+            val isDragged by interactionSource.collectIsDraggedAsState()
 
-        Slider(
-            modifier = Modifier.fillMaxWidth(),
-            value = sliderProgress,
-            onValueChange = {
-                sliderProgress = it
-            },
-            valueRange = 0f..duration,
-            onValueChangeFinished = {
-                onPositionChanged(sliderProgress)
-            },
-            colors = SliderDefaults.colors(
-                activeTrackColor = Color(
+            var sliderProgress by remember { mutableFloatStateOf(progress) }
+            val isScrubbing = isPressed || isDragged
+            var delayUpdate by remember { mutableStateOf(false) }
+
+            if (isScrubbing) {
+                Row(modifier = Modifier.fillMaxWidth()) {
+                    val progressStr = remember(sliderProgress) {
+                        sliderProgress.formatDurationString()
+                    }
+                    val durationStr = remember(duration) {
+                        duration.formatDurationString()
+                    }
+                    Text(
+                        text = progressStr,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                    Spacer(Modifier.weight(1f, fill = true))
+                    Text(
+                        text = durationStr,
+                        style = MaterialTheme.typography.bodyMedium,
+                        color = MaterialTheme.colorScheme.onSurfaceVariant
+                    )
+                }
+            } else {
+                Spacer(Modifier.height(with(LocalDensity.current) { MaterialTheme.typography.bodyMedium.lineHeight.toDp() }))
+            }
+
+            Slider(
+                modifier = Modifier.fillMaxWidth(),
+                value = sliderProgress,
+                onValueChange = {
+                    sliderProgress = it
+                },
+                valueRange = 0f..duration,
+                onValueChangeFinished = {
+                    onPositionChanged(sliderProgress)
+                },
+                colors = SliderDefaults.colors(
+                    activeTrackColor = Color(
+                        ColorUtils.blendARGB(
+                            MaterialTheme.colorScheme.primary.toArgb(),
+                            Color.Black.toArgb(),
+                            0.25f
+                        )
+                    ),
+                    activeTickColor = Color(
+                        ColorUtils.blendARGB(
+                            MaterialTheme.colorScheme.primary.toArgb(),
+                            Color.White.toArgb(),
+                            0.25f
+                        )
+                    )
+                ),
+                interactionSource = interactionSource
+            )
+
+            LaunchedEffect(isScrubbing) {
+                if (!isScrubbing) {
+                    delayUpdate = true
+                }
+            }
+
+            LaunchedEffect(isScrubbing, progress) {
+                if (!isScrubbing) {
+                    if (delayUpdate) {
+                        delayUpdate = false
+                        delay(2000)
+                    }
+
+                    sliderProgress = progress
+                }
+            }
+        } else {
+            LinearProgressIndicator(
+                modifier = Modifier.fillMaxWidth(),
+                progress = { indicatorProgress },
+                trackColor = Color(
                     ColorUtils.blendARGB(
                         MaterialTheme.colorScheme.primary.toArgb(),
                         Color.Black.toArgb(),
                         0.25f
                     )
                 ),
-                activeTickColor = Color(
+                color = Color(
                     ColorUtils.blendARGB(
                         MaterialTheme.colorScheme.primary.toArgb(),
                         Color.White.toArgb(),
                         0.25f
                     )
-                )
+                ),
+                strokeCap = StrokeCap.Round
             )
-        )
-
-        LaunchedEffect(progress, duration) {
-            delay(500)
-            if (isActive) {
-                sliderProgress = progress
-            }
         }
-    } else {
-        LinearProgressIndicator(
-            modifier = Modifier.fillMaxWidth(),
-            progress = { indicatorProgress },
-            trackColor = Color(
-                ColorUtils.blendARGB(
-                    MaterialTheme.colorScheme.primary.toArgb(),
-                    Color.Black.toArgb(),
-                    0.25f
-                )
-            ),
-            color = Color(
-                ColorUtils.blendARGB(
-                    MaterialTheme.colorScheme.primary.toArgb(),
-                    Color.White.toArgb(),
-                    0.25f
-                )
-            ),
-            strokeCap = StrokeCap.Round
-        )
     }
 }
 
@@ -611,7 +667,15 @@ private fun PlayerVolume(
             .size(buttonSize)
             .clip(MaterialTheme.shapes.small)
             .semantics { role = Role.Button }
+
+        val interactionSource = remember { MutableInteractionSource() }
+        val isPressed by interactionSource.collectIsPressedAsState()
+        val isDragged by interactionSource.collectIsDraggedAsState()
+
         var sliderProgress by remember { mutableFloatStateOf(volume) }
+        val isScrubbing = isPressed || isDragged
+        var delayUpdate by remember { mutableStateOf(false) }
+
         Image(
             imageVector = if (isMuted) {
                 Icons.AutoMirrored.Rounded.VolumeOff
@@ -623,38 +687,70 @@ private fun PlayerVolume(
             colorFilter = ColorFilter.tint(LocalContentColor.current),
             modifier = buttonsModifier.clickable { onMuteChanged(!isMuted) }
         )
-        Slider(
-            modifier = Modifier.weight(1f, fill = true),
-            value = sliderProgress,
-            onValueChange = {
-                sliderProgress = it
-            },
-            valueRange = 0f..1f,
-            steps = 10,
-            onValueChangeFinished = {
-                onVolumeChanged(sliderProgress)
-            },
-            colors = SliderDefaults.colors(
-                activeTrackColor = Color(
-                    ColorUtils.blendARGB(
-                        MaterialTheme.colorScheme.primary.toArgb(),
-                        Color.Black.toArgb(),
-                        0.25f
+
+        TooltipBox(
+            positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
+            state = rememberTooltipState(
+                initialIsVisible = isScrubbing,
+                isPersistent = isScrubbing
+            ),
+            tooltip = {
+                PlainTooltip(
+                    caretSize = TooltipDefaults.caretSize,
+                    shape = TooltipDefaults.plainTooltipContainerShape
+                ) {
+                    Text(
+                        modifier = Modifier.widthIn(min = 24.dp),
+                        text = sliderProgress.times(100).roundToInt().toString(),
+                        textAlign = TextAlign.Center,
+                        style = MaterialTheme.typography.labelMedium
+                    )
+                }
+            }
+        ) {
+            Slider(
+                modifier = Modifier.weight(1f, fill = true),
+                value = sliderProgress,
+                onValueChange = {
+                    sliderProgress = it
+                },
+                valueRange = 0f..1f,
+                onValueChangeFinished = {
+                    onVolumeChanged(sliderProgress)
+                },
+                colors = SliderDefaults.colors(
+                    activeTrackColor = Color(
+                        ColorUtils.blendARGB(
+                            MaterialTheme.colorScheme.primary.toArgb(),
+                            Color.Black.toArgb(),
+                            0.25f
+                        )
+                    ),
+                    activeTickColor = Color(
+                        ColorUtils.blendARGB(
+                            MaterialTheme.colorScheme.primary.toArgb(),
+                            Color.White.toArgb(),
+                            0.25f
+                        )
                     )
                 ),
-                activeTickColor = Color(
-                    ColorUtils.blendARGB(
-                        MaterialTheme.colorScheme.primary.toArgb(),
-                        Color.White.toArgb(),
-                        0.25f
-                    )
-                )
+                interactionSource = interactionSource
             )
-        )
+        }
 
-        LaunchedEffect(volume) {
-            delay(1000)
-            if (isActive) {
+        LaunchedEffect(isScrubbing) {
+            if (!isScrubbing) {
+                delayUpdate = true
+            }
+        }
+
+        LaunchedEffect(isScrubbing, volume) {
+            if (!isScrubbing) {
+                if (delayUpdate) {
+                    delayUpdate = false
+                    delay(1000)
+                }
+
                 sliderProgress = volume
             }
         }
@@ -717,6 +813,24 @@ private fun PreviewPlayerContent() {
     MediaControllerRemoteTheme(darkTheme = true) {
         Box {
             PlayerScreen(playerState = playerState)
+        }
+    }
+}
+
+private fun Float.formatDurationString(): String {
+    val progress = toInt()
+
+    return buildString {
+        if (progress >= 3600) {
+            append(progress % 3600)
+            append(':')
+            append(progress.minus(3600).div(60).toString().padStart(2, '0'))
+            append(':')
+            append(progress.mod(60).toString().padStart(2, '0'))
+        } else {
+            append(progress.div(60).toString().padStart(2, '0'))
+            append(':')
+            append(progress.mod(60).toString().padStart(2, '0'))
         }
     }
 }

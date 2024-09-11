@@ -185,7 +185,9 @@ class MediaControllerViewModel(private val ctx: Application) : AndroidViewModel(
             if (events.containsAny(
                     Player.EVENT_METADATA,
                     Player.EVENT_MEDIA_METADATA_CHANGED,
-                    Player.EVENT_PLAYLIST_METADATA_CHANGED
+                    Player.EVENT_PLAYLIST_METADATA_CHANGED,
+                    Player.EVENT_DEVICE_VOLUME_CHANGED,
+                    Player.EVENT_VOLUME_CHANGED
                 )
             ) {
                 updatePlayerState()
@@ -222,18 +224,6 @@ class MediaControllerViewModel(private val ctx: Application) : AndroidViewModel(
                                 else -> MediaPlaybackAutoRepeatMode.NONE
                             }
                         )
-                    }
-                }
-
-                if (events.containsAny(Player.EVENT_DEVICE_VOLUME_CHANGED)) {
-                    _playerState.update {
-                        it.copy(volumeState = VolumeState(player.volume, player.isDeviceMuted))
-                    }
-                }
-
-                if (events.containsAny(Player.EVENT_VOLUME_CHANGED)) {
-                    _playerState.update {
-                        it.copy(volumeState = VolumeState(player.volume, player.isDeviceMuted))
                     }
                 }
             }
