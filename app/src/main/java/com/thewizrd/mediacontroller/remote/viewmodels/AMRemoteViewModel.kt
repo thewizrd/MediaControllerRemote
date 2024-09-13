@@ -4,6 +4,7 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.squareup.moshi.Moshi
+import com.thewizrd.mediacontroller.remote.BuildConfig
 import com.thewizrd.mediacontroller.remote.model.AMEventType
 import com.thewizrd.mediacontroller.remote.model.AMRemoteCommand
 import com.thewizrd.mediacontroller.remote.model.ArtworkResponse
@@ -150,17 +151,21 @@ class AMRemoteViewModel(serviceBaseUrl: String) : ViewModel() {
                         handleConnectionError(it)
                     }
                     .collect { event ->
-                        Log.d("AMRemote", "event received - ${event.eventType}")
+                        if (BuildConfig.DEBUG) {
+                            Log.d("AMRemote", "event received - ${event.eventType}")
+                        }
 
                         when (event.eventType) {
                             AMEventType.TRACK_CHANGE,
                             AMEventType.PLAYER_STATE_CHANGED -> {
                                 val payload = playerStateAdapter.fromJsonValue(event.payload)!!
 
-                                Log.d(
-                                    "AMRemote",
-                                    "artwork - ${payload.artwork != null}; hash = ${payload.artwork?.hashCode() ?: 0}"
-                                )
+                                if (BuildConfig.DEBUG) {
+                                    Log.d(
+                                        "AMRemote",
+                                        "artwork - ${payload.artwork != null}; hash = ${payload.artwork?.hashCode() ?: 0}"
+                                    )
+                                }
 
                                 val oldState = _playerState.value
                                 val newState = payload.toAMPlayerState()
@@ -193,12 +198,16 @@ class AMRemoteViewModel(serviceBaseUrl: String) : ViewModel() {
 
                                 if (event.eventType == AMEventType.TRACK_CHANGE) {
                                     // Track change
-                                    Log.d(
-                                        "AMRemote",
-                                        "track change - old = ${oldState.trackData?.getKey()}; new = ${newState.trackData?.getKey()}"
-                                    )
+                                    if (BuildConfig.DEBUG) {
+                                        Log.d(
+                                            "AMRemote",
+                                            "track change - old = ${oldState.trackData?.getKey()}; new = ${newState.trackData?.getKey()}"
+                                        )
+                                    }
                                     if (oldState.trackData?.getKey() != newState.trackData?.getKey() && newState.trackData?.name != null && newState.artwork?.artworkBytes == null) {
-                                        Log.d("AMRemote", "track change; fetching artwork")
+                                        if (BuildConfig.DEBUG) {
+                                            Log.d("AMRemote", "track change; fetching artwork")
+                                        }
                                         _playerState.update { it.copy(artwork = null) }
                                     }
                                 }

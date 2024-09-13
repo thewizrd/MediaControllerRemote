@@ -40,6 +40,7 @@ import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionResult
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import com.thewizrd.mediacontroller.remote.BuildConfig
 import com.thewizrd.mediacontroller.remote.MainActivity
 import com.thewizrd.mediacontroller.remote.R
 import com.thewizrd.mediacontroller.remote.media.BaseRemotePlayer
@@ -264,7 +265,9 @@ class AMControllerService : CustomMediaControllerService() {
     }
 
     override fun onDestroy() {
-        Log.d("AMController", "onDestroy")
+        if (BuildConfig.DEBUG) {
+            Log.d("AMController", "onDestroy")
+        }
         runCatching {
             if (amRemoteViewModel.isInitialized()) {
                 amRemoteViewModel.value.stopPolling()
