@@ -44,6 +44,7 @@ import com.thewizrd.mediacontroller.remote.MainActivity
 import com.thewizrd.mediacontroller.remote.R
 import com.thewizrd.mediacontroller.remote.media.BaseRemotePlayer
 import com.thewizrd.mediacontroller.remote.media.RemoteTimeline
+import com.thewizrd.mediacontroller.remote.media.createPositionInfo
 import com.thewizrd.mediacontroller.remote.model.AppleMusicControlButtons
 import com.thewizrd.mediacontroller.remote.model.MediaPlaybackAutoRepeatMode
 import com.thewizrd.mediacontroller.remote.model.getKey
@@ -56,11 +57,9 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.io.IOException
 import java.util.concurrent.TimeUnit
@@ -313,7 +312,6 @@ class AMControllerService : CustomMediaControllerService() {
 
                         playerState = state
 
-                        resetPlayerPositionJob()
                         (mediaSession?.player as? MediaPlayer)?.invalidatePlayerState(
                             oldState,
                             state
@@ -546,6 +544,14 @@ class AMControllerService : CustomMediaControllerService() {
                         playerState?.artwork?.artworkBytes,
                         MediaMetadata.PICTURE_TYPE_FRONT_COVER
                     )
+                    .setDurationMs(duration)
+                    .setMediaType(
+                        if (playerState?.isRadio == true) {
+                            MediaMetadata.MEDIA_TYPE_RADIO_STATION
+                        } else {
+                            MediaMetadata.MEDIA_TYPE_MUSIC
+                        }
+                    )
                     .build()
             } ?: MediaMetadata.EMPTY
         }
@@ -563,13 +569,38 @@ class AMControllerService : CustomMediaControllerService() {
                 ?: C.TIME_UNSET
         }
 
+        private var positionSupplier: (() -> Long)? = null
+
         override fun getCurrentPosition(): Long {
+            return contentPosition
+        }
+
+        override fun getContentPosition(): Long {
+            return if (isPlaying) {
+                if (positionSupplier == null) {
+                    val startTimeMs = System.currentTimeMillis()
+                    positionSupplier = {
+                        val currentTimeMs = System.currentTimeMillis()
+                        getPositionMs() + (currentTimeMs - startTimeMs) + 2000
+                    }
+                }
+                positionSupplier!!.invoke()
+            } else {
+                positionSupplier = null
+                getPositionMs()
+            }
+        }
+
+        private fun getPositionMs(): Long {
             return playerState?.trackData?.progress?.times(1000)?.toLong() ?: 0
         }
 
         fun invalidatePlayerState(oldState: AMPlayerState?, newState: AMPlayerState) {
             mainHandler.post {
-                if (newState.trackData?.getKey() != oldState?.trackData?.getKey() || newState.artwork != oldState?.artwork) {
+                if (newState.trackData?.getKey() != oldState?.trackData?.getKey() ||
+                    newState.artwork != oldState?.artwork ||
+                    newState.trackData?.duration != oldState?.trackData?.duration
+                ) {
                     listeners.queueEvent(
                         Player.EVENT_MEDIA_METADATA_CHANGED,
                     ) {
@@ -580,6 +611,8 @@ class AMControllerService : CustomMediaControllerService() {
                     ) {
                         it.onTimelineChanged(currentTimeline, TIMELINE_CHANGE_REASON_SOURCE_UPDATE)
                     }
+
+                    positionSupplier = null
                 }
                 if (newState.isPlaying != oldState?.isPlaying) {
                     /*
@@ -601,6 +634,8 @@ class AMControllerService : CustomMediaControllerService() {
                         it.onPlayWhenReadyChanged(playWhenReady, PLAY_WHEN_READY_CHANGE_REASON_REMOTE)
                     }
                      */
+
+                    positionSupplier = null
                 }
                 if (newState.repeatMode != oldState?.repeatMode) {
                     listeners.queueEvent(
@@ -646,27 +681,22 @@ class AMControllerService : CustomMediaControllerService() {
                         it.onVolumeChanged(volume)
                     }
                 }
-                listeners.flushEvents()
-            }
-        }
-    }
-
-    private fun resetPlayerPositionJob() {
-        mainHandler.post {
-            progressJob?.cancel()
-            if (playerState?.isPlaying == true) {
-                progressJob = scope.launch {
-                    while (isActive) {
-                        delay(1000)
-                        if (isActive) {
-                            playerState = playerState?.copy(
-                                trackData = playerState?.trackData?.copy(
-                                    progress = playerState?.trackData?.progress?.plus(1) ?: 0
-                                )
-                            )
-                        }
+                if (newState.trackData != null && newState.trackData.progress != oldState?.trackData?.progress) {
+                    listeners.queueEvent(Player.EVENT_POSITION_DISCONTINUITY) {
+                        it.onPositionDiscontinuity(
+                            createPositionInfo(
+                                positionMs = oldState?.trackData?.progress?.times(
+                                    1000
+                                )?.toLong(), player = this
+                            ),
+                            createPositionInfo(player = this),
+                            Player.DISCONTINUITY_REASON_SEEK
+                        )
                     }
+
+                    positionSupplier = null
                 }
+                listeners.flushEvents()
             }
         }
     }

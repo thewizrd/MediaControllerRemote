@@ -9,6 +9,7 @@ import com.thewizrd.mediacontroller.remote.model.AMRemoteCommand
 import com.thewizrd.mediacontroller.remote.model.ArtworkResponse
 import com.thewizrd.mediacontroller.remote.model.EventMessage
 import com.thewizrd.mediacontroller.remote.model.PlayerStateResponse
+import com.thewizrd.mediacontroller.remote.model.TrackData
 import com.thewizrd.mediacontroller.remote.model.VolumeState
 import com.thewizrd.mediacontroller.remote.model.getKey
 import com.thewizrd.mediacontroller.remote.model.http.createRetrofitBuilder
@@ -72,6 +73,10 @@ class AMRemoteViewModel(serviceBaseUrl: String) : ViewModel() {
 
     private val volumeAdapter by lazy {
         moshi.adapter(VolumeState::class.java).lenient()
+    }
+
+    private val trackDataAdapter by lazy {
+        moshi.adapter(TrackData::class.java).lenient()
     }
 
     private val amEventFlow = flow {
@@ -165,19 +170,23 @@ class AMRemoteViewModel(serviceBaseUrl: String) : ViewModel() {
                                         newState.copy(
                                             artwork = newState.artwork?.takeIf { it.artworkBytes != null }
                                                 ?: oldState.artwork,
-                                            trackData = oldState.trackData?.let { t ->
-                                                t.copy(
-                                                    progress = newState.trackData?.progress
-                                                        ?: t.progress
-                                                )
-                                            } ?: newState.trackData
+                                            trackData = newState.trackData ?: oldState.trackData,
+                                            volumeState = newState.volumeState
+                                                ?: oldState.volumeState
                                         )
                                     } else {
                                         // Copy new state with existing artwork
                                         if (newState.artwork?.artworkBytes != null) {
-                                            newState
+                                            newState.copy(
+                                                volumeState = newState.volumeState
+                                                    ?: oldState.volumeState
+                                            )
                                         } else {
-                                            newState.copy(artwork = it.artwork)
+                                            newState.copy(
+                                                artwork = it.artwork,
+                                                volumeState = newState.volumeState
+                                                    ?: oldState.volumeState
+                                            )
                                         }
                                     }
                                 }
@@ -203,6 +212,19 @@ class AMRemoteViewModel(serviceBaseUrl: String) : ViewModel() {
                             AMEventType.VOLUME_CHANGED -> {
                                 val volumeState = volumeAdapter.fromJsonValue(event.payload)
                                 _playerState.update { it.copy(volumeState = volumeState) }
+                            }
+
+                            AMEventType.PLAYBACK_POSITION_CHANGED -> {
+                                val oldTrackState = _playerState.value.trackData
+                                val newTrackState = trackDataAdapter.fromJsonValue(event.payload)
+
+                                _playerState.update {
+                                    it.copy(
+                                        trackData = oldTrackState?.let { t ->
+                                            t.copy(progress = newTrackState?.progress ?: t.progress)
+                                        }
+                                    )
+                                }
                             }
                         }
                     }
