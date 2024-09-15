@@ -46,14 +46,10 @@ import androidx.compose.material3.CardDefaults
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.PlainTooltip
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
-import androidx.compose.material3.TooltipBox
-import androidx.compose.material3.TooltipDefaults
-import androidx.compose.material3.rememberTooltipState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -400,6 +396,7 @@ private fun PlayerMetadata(
                 Text(
                     text = trackData.name,
                     style = MaterialTheme.typography.headlineSmall,
+                    fontWeight = FontWeight.SemiBold,
                     maxLines = 1,
                     modifier = Modifier.basicMarquee()
                 )
@@ -631,7 +628,7 @@ private fun PlayerVolume(
     Row(
         modifier = modifier
             .widthIn(max = 600.dp)
-            .fillMaxWidth(fraction = 0.5f),
+            .fillMaxWidth(fraction = 0.6f),
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
     ) {
@@ -660,55 +657,41 @@ private fun PlayerVolume(
             modifier = buttonsModifier.clickable { onMuteChanged(!isMuted) }
         )
 
-        TooltipBox(
-            positionProvider = TooltipDefaults.rememberPlainTooltipPositionProvider(),
-            state = rememberTooltipState(
-                initialIsVisible = isScrubbing,
-                isPersistent = isScrubbing
-            ),
-            tooltip = {
-                PlainTooltip(
-                    caretSize = TooltipDefaults.caretSize,
-                    shape = TooltipDefaults.plainTooltipContainerShape
-                ) {
-                    Text(
-                        modifier = Modifier.widthIn(min = 24.dp),
-                        text = sliderProgress.times(100).roundToInt().toString(),
-                        textAlign = TextAlign.Center,
-                        style = MaterialTheme.typography.labelMedium
-                    )
-                }
-            }
-        ) {
-            Slider(
-                modifier = Modifier.weight(1f, fill = true),
-                value = sliderProgress,
-                onValueChange = {
-                    sliderProgress = it
-                },
-                valueRange = 0f..1f,
-                onValueChangeFinished = {
-                    onVolumeChanged(sliderProgress)
-                },
-                colors = SliderDefaults.colors(
-                    activeTrackColor = Color(
-                        ColorUtils.blendARGB(
-                            MaterialTheme.colorScheme.primary.toArgb(),
-                            Color.Black.toArgb(),
-                            0.25f
-                        )
-                    ),
-                    activeTickColor = Color(
-                        ColorUtils.blendARGB(
-                            MaterialTheme.colorScheme.primary.toArgb(),
-                            Color.White.toArgb(),
-                            0.25f
-                        )
+        Slider(
+            modifier = Modifier.weight(1f, fill = true),
+            value = sliderProgress,
+            onValueChange = {
+                sliderProgress = it
+            },
+            valueRange = 0f..1f,
+            onValueChangeFinished = {
+                onVolumeChanged(sliderProgress)
+            },
+            colors = SliderDefaults.colors(
+                activeTrackColor = Color(
+                    ColorUtils.blendARGB(
+                        MaterialTheme.colorScheme.primary.toArgb(),
+                        Color.Black.toArgb(),
+                        0.25f
                     )
                 ),
-                interactionSource = interactionSource
-            )
-        }
+                activeTickColor = Color(
+                    ColorUtils.blendARGB(
+                        MaterialTheme.colorScheme.primary.toArgb(),
+                        Color.White.toArgb(),
+                        0.25f
+                    )
+                )
+            ),
+            interactionSource = interactionSource
+        )
+
+        Text(
+            modifier = Modifier.widthIn(min = buttonSize),
+            text = sliderProgress.times(100).roundToInt().toString(),
+            textAlign = TextAlign.Center,
+            style = MaterialTheme.typography.labelLarge
+        )
 
         LaunchedEffect(isScrubbing) {
             if (!isScrubbing) {
