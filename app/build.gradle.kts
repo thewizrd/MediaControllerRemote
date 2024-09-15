@@ -13,7 +13,7 @@ android {
         minSdk = libs.versions.minSdkVersion.get().toInt()
         targetSdk = libs.versions.targetSdkVersion.get().toInt()
         // Version code format (targetSdk [xx], majorVersion[xx], minorVersion[xx], buildNum[xxx])
-        versionCode = 340101000
+        versionCode = 340101001
         versionName = "1.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
