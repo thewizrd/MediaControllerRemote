@@ -511,7 +511,7 @@ class AMControllerService : CustomMediaControllerService() {
 
         @Deprecated("Deprecated in Java", ReplaceWith("increaseDeviceVolume(0)"))
         override fun increaseDeviceVolume() {
-            volume = volume.plus(0.1f).fastCoerceIn(0f, 1f)
+            volume = volume.plus(0.05f).fastCoerceIn(0f, 1f)
         }
 
         override fun increaseDeviceVolume(flags: Int) {
@@ -520,7 +520,7 @@ class AMControllerService : CustomMediaControllerService() {
 
         @Deprecated("Deprecated in Java", ReplaceWith("decreaseDeviceVolume(0)"))
         override fun decreaseDeviceVolume() {
-            volume = volume.minus(0.1f).fastCoerceIn(0f, 1f)
+            volume = volume.minus(0.05f).fastCoerceIn(0f, 1f)
         }
 
         override fun decreaseDeviceVolume(flags: Int) {
