@@ -16,6 +16,7 @@ import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.lifecycleScope
 import com.thewizrd.mediacontroller.remote.services.background.AMControllerService
+import com.thewizrd.mediacontroller.remote.services.isServiceRunning
 import com.thewizrd.mediacontroller.remote.ui.theme.MediaControllerRemoteTheme
 import com.thewizrd.mediacontroller.remote.ui.views.DiscoveryScreen
 import com.thewizrd.mediacontroller.remote.ui.views.PlayerScreen
@@ -85,6 +86,8 @@ class MainActivity : ComponentActivity() {
         super.onPause()
         mDnsDiscoveryViewModel.stopDiscovery()
         customViewModelStoreOwner.viewModelStore.clear()
-        AMControllerService.stopServiceIfNeeded(applicationContext)
+        if (isServiceRunning(AMControllerService::class.java)) {
+            AMControllerService.stopServiceIfNeeded(applicationContext)
+        }
     }
 }

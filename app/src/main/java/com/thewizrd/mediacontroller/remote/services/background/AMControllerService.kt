@@ -805,8 +805,7 @@ class AMControllerService : CustomMediaControllerService() {
         Util.postOrRun(mainHandler) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
                 // MediaNotificationManager: Call Notification.MediaStyle#setMediaSession() indirectly.
-                val fwkToken =
-                    session.sessionCompatToken.token as? android.media.session.MediaSession.Token
+                val fwkToken = session.platformToken as? android.media.session.MediaSession.Token
                 if (fwkToken != null) {
                     mediaNotification.notification.extras.putParcelable(
                         Notification.EXTRA_MEDIA_SESSION,

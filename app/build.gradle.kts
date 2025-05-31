@@ -2,6 +2,7 @@ plugins {
     alias(libs.plugins.android.gradle.plugin)
     alias(libs.plugins.kotlin.android)
     alias(libs.plugins.ksp)
+    alias(libs.plugins.compose.compiler)
 }
 
 android {
@@ -13,7 +14,7 @@ android {
         minSdk = libs.versions.minSdkVersion.get().toInt()
         targetSdk = libs.versions.targetSdkVersion.get().toInt()
         // Version code format (targetSdk [xx], majorVersion[xx], minorVersion[xx], buildNum[xxx])
-        versionCode = 340101001
+        versionCode = 350101001
         versionName = "1.1.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"

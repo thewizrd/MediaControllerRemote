@@ -138,13 +138,21 @@ abstract class BaseRemotePlayer : BasePlayer() {
         DeviceInfo.Builder(DeviceInfo.PLAYBACK_TYPE_REMOTE).build()
 
     override fun getDeviceVolume(): Int = 100
+
+    @Deprecated("Deprecated in Java")
     override fun setDeviceVolume(volume: Int) {}
     override fun setDeviceVolume(volume: Int, flags: Int) {}
     override fun isDeviceMuted(): Boolean = false
+
+    @Deprecated("Deprecated in Java")
     override fun increaseDeviceVolume() {}
     override fun increaseDeviceVolume(flags: Int) {}
+
+    @Deprecated("Deprecated in Java")
     override fun decreaseDeviceVolume() {}
     override fun decreaseDeviceVolume(flags: Int) {}
+
+    @Deprecated("Deprecated in Java")
     override fun setDeviceMuted(muted: Boolean) {}
     override fun setDeviceMuted(muted: Boolean, flags: Int) {}
 }
