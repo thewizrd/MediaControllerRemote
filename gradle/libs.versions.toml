@@ -1,37 +1,37 @@
 [versions]
 # @keep
-compileSdkVersion = "34"
+compileSdkVersion = "35"
 # @keep
 targetSdkVersion = "34"
 # @keep
 minSdkVersion = "21"
 
-kspVersion = "1.9.25-1.0.20"
-kotlinVersion = "1.9.25"
+kspVersion = "2.1.20-2.0.1"
+kotlinVersion = "2.1.10"
 
-androidGradlePluginVersion = "8.6.0"
+androidGradlePluginVersion = "8.10.1"
 # @keep
 composeCompilerVersion = "1.5.15"
-composeBomVersion = "2024.09.00"
+composeBomVersion = "2025.05.01"
 
-activityComposeVersion = "1.9.2"
+activityComposeVersion = "1.10.1"
 appcompatVersion = "1.7.0"
-converterMoshiVersion = "2.11.0"
-coreKtxVersion = "1.13.1"
+converterMoshiVersion = "3.0.0"
+coreKtxVersion = "1.16.0"
 coreSplashscreenVersion = "1.0.1"
-datastorePreferencesVersion = "1.1.1"
+datastorePreferencesVersion = "1.1.7"
 espressoCoreVersion = "3.6.1"
 androidxJunitVersion = "1.2.1"
 junitVersion = "4.13.2"
-kotlinxCoroutinesGuavaVersion = "1.8.1"
-kotlinxCoroutinesRx2Version = "1.8.1"
-lifecycleVersion = "2.8.5"
-media3Version = "1.4.1"
+kotlinxCoroutinesGuavaVersion = "1.10.2"
+kotlinxCoroutinesRx2Version = "1.10.2"
+lifecycleVersion = "2.9.0"
+media3Version = "1.7.1"
 mediaVersion = "1.7.0"
-moshiKotlinCodegenVersion = "1.15.1"
-moshiVersion = "1.15.1"
+moshiKotlinCodegenVersion = "1.15.2"
+moshiVersion = "1.15.2"
 paletteKtxVersion = "1.0.0"
-retrofitVersion = "2.11.0"
+retrofitVersion = "3.0.0"
 rx2dnssdVersion = "0.9.17"
 
 [libraries]
