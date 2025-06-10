@@ -6,4 +6,6 @@
     <string name="action_stop">Stop</string>
     <string name="action_search">Search</string>
     <string name="notification_fg_service_content_text">Playback cannot be resumed</string>
+    <string name="label_connect">Connect</string>
+    <string name="prompt_connect_remote">Enter remote service address</string>
 </resources>

@@ -1,7 +1,9 @@
 package com.thewizrd.mediacontroller.remote.viewmodels
 
 import android.app.Application
+import android.net.Uri
 import android.util.Log
+import androidx.annotation.StringRes
 import androidx.datastore.preferences.core.edit
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -9,10 +11,13 @@ import com.thewizrd.mediacontroller.remote.model.http.createRetrofitBuilder
 import com.thewizrd.mediacontroller.remote.preferences.PREFKEY_LASTSERVICEADDRESS
 import com.thewizrd.mediacontroller.remote.preferences.dataStore
 import com.thewizrd.mediacontroller.remote.services.AMRemoteService
+import com.thewizrd.mediacontroller.remote.utils.ErrorMessage
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.firstOrNull
 import kotlinx.coroutines.flow.map
@@ -44,6 +49,10 @@ abstract class BaseDiscoveryViewModel(private val app: Application) : AndroidVie
         SharingStarted.Eagerly,
         _remoteServiceState.value
     )
+
+    protected val _errorMessagesFlow = MutableSharedFlow<ErrorMessage>(replay = 0)
+
+    val errorMessagesFlow: SharedFlow<ErrorMessage> = _errorMessagesFlow
 
     private val lastServiceAddressFlow = app.applicationContext.dataStore.data.map {
         it[PREFKEY_LASTSERVICEADDRESS]
@@ -145,6 +154,48 @@ abstract class BaseDiscoveryViewModel(private val app: Application) : AndroidVie
                 prefs[PREFKEY_LASTSERVICEADDRESS] = serviceAddress
             }
         }
+    }
+
+    fun requestConnect(uri: Uri) {
+        val serviceAddress = "http://${uri.host}:${uri.port}"
+
+        viewModelScope.launch {
+            // Update to searching state
+            _remoteServiceState.update {
+                it.copy(
+                    discoveryState = DiscoveryState.SEARCHING,
+                    serviceInfo = null
+                )
+            }
+
+            // Verify if service available
+            if (checkServerAvailability(serviceAddress)) {
+                // Store server address
+                saveLastServiceAddress(serviceAddress)
+
+                _remoteServiceState.update {
+                    it.copy(
+                        discoveryState = DiscoveryState.DISCOVERED,
+                        serviceInfo = serviceAddress
+                    )
+                }
+            } else {
+                _errorMessagesFlow.emit(ErrorMessage.String("Failed to connect to server"))
+                resetServiceState()
+            }
+        }
+    }
+
+    protected suspend fun postErrorMessage(@StringRes resId: Int) {
+        postErrorMessage(ErrorMessage.Resource(resId))
+    }
+
+    protected suspend fun postErrorMessage(message: String) {
+        postErrorMessage(ErrorMessage.String(message))
+    }
+
+    suspend fun postErrorMessage(error: ErrorMessage) {
+        _errorMessagesFlow.emit(error)
     }
 
     override fun onCleared() {

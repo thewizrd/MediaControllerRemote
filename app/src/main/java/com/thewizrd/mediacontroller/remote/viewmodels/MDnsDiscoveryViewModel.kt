@@ -16,8 +16,10 @@ import kotlinx.coroutines.flow.onCompletion
 import kotlinx.coroutines.flow.onEach
 import kotlinx.coroutines.flow.onStart
 import kotlinx.coroutines.flow.update
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.reactive.asFlow
+import kotlin.coroutines.coroutineContext
 
 class MDnsDiscoveryViewModel(app: Application) : BaseDiscoveryViewModel(app) {
     companion object {
@@ -56,10 +58,12 @@ class MDnsDiscoveryViewModel(app: Application) : BaseDiscoveryViewModel(app) {
                 Log.e(TAG, "Error", it)
             }
             .onEach { service ->
-                if (service.isLost) {
-                    serviceLost()
-                } else {
-                    serviceResolved(service)
+                if (coroutineContext.isActive) {
+                    if (service.isLost) {
+                        serviceLost()
+                    } else {
+                        serviceResolved(service)
+                    }
                 }
             }
             .flowOn(Dispatchers.IO)
