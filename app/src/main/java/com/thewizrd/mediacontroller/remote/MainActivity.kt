@@ -22,12 +22,12 @@ import com.thewizrd.mediacontroller.remote.ui.views.DiscoveryScreen
 import com.thewizrd.mediacontroller.remote.ui.views.PlayerScreen
 import com.thewizrd.mediacontroller.remote.viewmodels.BaseDiscoveryViewModel
 import com.thewizrd.mediacontroller.remote.viewmodels.DiscoveryState
-import com.thewizrd.mediacontroller.remote.viewmodels.MDnsDiscoveryViewModel
+import com.thewizrd.mediacontroller.remote.viewmodels.NSDDiscoveryViewModel
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
-    private val mDnsDiscoveryViewModel: BaseDiscoveryViewModel by viewModels<MDnsDiscoveryViewModel>()
+    private val mDnsDiscoveryViewModel: BaseDiscoveryViewModel by viewModels<NSDDiscoveryViewModel>()
 
     private val customViewModelStoreOwner =
         object : ViewModelStoreOwner, HasDefaultViewModelProviderFactory {

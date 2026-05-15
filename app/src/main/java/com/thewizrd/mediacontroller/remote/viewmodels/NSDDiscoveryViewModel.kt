@@ -2,9 +2,11 @@ package com.thewizrd.mediacontroller.remote.viewmodels
 
 import android.app.Application
 import android.content.Context
+import android.net.nsd.DiscoveryRequest
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.os.Build
+import android.os.ext.SdkExtensions
 import android.util.Log
 import androidx.annotation.RequiresApi
 import androidx.lifecycle.viewModelScope
@@ -20,24 +22,33 @@ class NSDDiscoveryViewModel(app: Application) : BaseDiscoveryViewModel(app),
         const val TAG = "NSDDiscovery"
     }
 
-    private val nsdManager: NsdManager
-
-    init {
-        nsdManager = app.getSystemService(Context.NSD_SERVICE) as NsdManager
-    }
+    private val nsdManager = app.getSystemService(Context.NSD_SERVICE) as NsdManager
 
     override fun initializeDiscovery() {
         viewModelScope.launch(Dispatchers.IO) {
             try {
-                runCatching {
-                    nsdManager.stopServiceDiscovery(this@NSDDiscoveryViewModel)
-                }
+                stopDiscovery()
 
-                nsdManager.discoverServices(
-                    SERVICE_TYPE,
-                    NsdManager.PROTOCOL_DNS_SD,
-                    this@NSDDiscoveryViewModel
-                )
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE && SdkExtensions.getExtensionVersion(
+                        Build.VERSION_CODES.TIRAMISU
+                    ) >= 22
+                ) {
+                    val discoveryRequest = DiscoveryRequest.Builder(SERVICE_TYPE)
+                        .setFlags(DiscoveryRequest.FLAG_SHOW_PICKER)
+                        .build()
+
+                    nsdManager.registerServiceInfoCallback(
+                        discoveryRequest,
+                        Executors.newSingleThreadExecutor(),
+                        serviceInfoCallback
+                    )
+                } else {
+                    nsdManager.discoverServices(
+                        SERVICE_TYPE,
+                        NsdManager.PROTOCOL_DNS_SD,
+                        this@NSDDiscoveryViewModel
+                    )
+                }
 
                 stopDiscoveryTimer()
 

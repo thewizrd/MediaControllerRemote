@@ -4,10 +4,10 @@ import android.app.Application
 import android.util.Log
 import androidx.lifecycle.viewModelScope
 import com.github.druk.rx2dnssd.BonjourService
-import com.github.druk.rx2dnssd.Rx2Dnssd
 import com.github.druk.rx2dnssd.Rx2DnssdEmbedded
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.flow.cancellable
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.flowOn
@@ -19,19 +19,14 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.reactive.asFlow
-import kotlin.coroutines.coroutineContext
 
 class MDnsDiscoveryViewModel(app: Application) : BaseDiscoveryViewModel(app) {
     companion object {
         const val TAG = "MDnsDiscovery"
     }
 
-    private val dnssd: Rx2Dnssd
+    private val dnssd = Rx2DnssdEmbedded(app.applicationContext)
     private var browserJob: Job? = null
-
-    init {
-        dnssd = Rx2DnssdEmbedded(app.applicationContext)
-    }
 
     override fun initializeDiscovery() {
         stopDiscoveryTimer()
@@ -58,7 +53,7 @@ class MDnsDiscoveryViewModel(app: Application) : BaseDiscoveryViewModel(app) {
                 Log.e(TAG, "Error", it)
             }
             .onEach { service ->
-                if (coroutineContext.isActive) {
+                if (currentCoroutineContext().isActive) {
                     if (service.isLost) {
                         serviceLost()
                     } else {
