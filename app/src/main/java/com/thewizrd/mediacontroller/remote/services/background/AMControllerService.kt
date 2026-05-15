@@ -23,7 +23,6 @@ import androidx.core.app.ServiceCompat
 import androidx.core.graphics.drawable.IconCompat
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import androidx.media3.common.C
 import androidx.media3.common.DeviceInfo
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
@@ -527,6 +526,14 @@ class AMControllerService : CustomMediaControllerService() {
             decreaseDeviceVolume()
         }
 
+        override fun mute() {
+            isDeviceMuted = true
+        }
+
+        override fun unmute() {
+            isDeviceMuted = false
+        }
+
         override fun stop() {
             stopService()
         }
@@ -569,7 +576,7 @@ class AMControllerService : CustomMediaControllerService() {
             return playerState?.trackData?.duration?.toLong()
                 ?.takeIf { it >= 0 }
                 ?.let { TimeUnit.SECONDS.toMillis(it) }
-                ?: C.TIME_UNSET
+                ?: 0L
         }
 
         private var positionSupplier: (() -> Long)? = null
@@ -846,7 +853,7 @@ class AMControllerService : CustomMediaControllerService() {
             command: Int
         ): NotificationCompat.Action {
             return NotificationCompat.Action(
-                icon, title, createMediaActionPendingIntent(mediaSession, command.toLong())
+                icon, title, createMediaActionPendingIntent(mediaSession, command)
             )
         }
 
@@ -871,16 +878,16 @@ class AMControllerService : CustomMediaControllerService() {
                     getActionPendingIntent(it.customAction)
                 } ?: createMediaActionPendingIntent(
                     mediaSession,
-                    customCommandButton.playerCommand.toLong()
+                    customCommandButton.playerCommand
                 )
             )
         }
 
         override fun createMediaActionPendingIntent(
             mediaSession: MediaSession,
-            command: Long
+            command: Int
         ): PendingIntent {
-            return when (command.toInt()) {
+            return when (command) {
                 Player.COMMAND_SEEK_TO_PREVIOUS,
                 Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM -> {
                     getActionPendingIntent(ACTION_SKIP_BACK)

@@ -54,8 +54,8 @@ class RemoteTimeline : Timeline {
             liveConfiguration,
             C.TIME_UNSET,
             C.TIME_UNSET,
-            C.INDEX_UNSET,
-            C.INDEX_UNSET,
+            0,
+            0,
             C.TIME_UNSET
         )
         return window

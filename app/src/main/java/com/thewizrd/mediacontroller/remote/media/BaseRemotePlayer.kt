@@ -97,7 +97,7 @@ abstract class BaseRemotePlayer : BasePlayer() {
 
     override fun getCurrentTimeline(): Timeline = RemoteTimeline.DEFAULT
 
-    override fun getCurrentPeriodIndex(): Int = C.INDEX_UNSET
+    override fun getCurrentPeriodIndex(): Int = 0
     override fun getCurrentMediaItemIndex(): Int = 0
 
     override fun getBufferedPosition(): Long = currentPosition
