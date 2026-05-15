@@ -1,17 +1,15 @@
 [versions]
 # @keep
-compileSdkVersion = "36"
+compileSdkVersion = "37"
 # @keep
-targetSdkVersion = "35"
+targetSdkVersion = "36"
 # @keep
 minSdkVersion = "23"
 
-kspVersion = "2.1.20-2.0.1"
-kotlinVersion = "2.1.20"
+kspVersion = "2.3.6"
+kotlinVersion = "2.3.21"
 
-androidGradlePluginVersion = "8.13.2"
-# @keep
-composeCompilerVersion = "1.5.15"
+androidGradlePluginVersion = "9.2.1"
 composeBomVersion = "2026.05.00"
 
 activityComposeVersion = "1.13.0"
@@ -69,6 +67,5 @@ rx2dnssd = { module = "com.github.andriydruk:rx2dnssd", version.ref = "rx2dnssdV
 
 [plugins]
 android-gradle-plugin = { id = "com.android.application", version.ref = "androidGradlePluginVersion" }
-kotlin-android = { id = "org.jetbrains.kotlin.android", version.ref = "kotlinVersion" }
 ksp = { id = "com.google.devtools.ksp", version.ref = "kspVersion" }
 compose-compiler = { id = "org.jetbrains.kotlin.plugin.compose", version.ref = "kotlinVersion" }

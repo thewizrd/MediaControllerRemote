@@ -1,6 +1,5 @@
 plugins {
     alias(libs.plugins.android.gradle.plugin)
-    alias(libs.plugins.kotlin.android)
     alias(libs.plugins.ksp)
     alias(libs.plugins.compose.compiler)
 }
@@ -58,15 +57,9 @@ android {
         sourceCompatibility = JavaVersion.VERSION_17
         targetCompatibility = JavaVersion.VERSION_17
     }
-    kotlin {
-        jvmToolchain(17)
-    }
     buildFeatures {
         buildConfig = true
         compose = true
-    }
-    composeOptions {
-        kotlinCompilerExtensionVersion = libs.versions.composeCompilerVersion.get()
     }
     packaging {
         resources {
@@ -74,6 +67,11 @@ android {
         }
     }
 }
+
+kotlin {
+    jvmToolchain(17)
+}
+
 
 dependencies {
     testImplementation(libs.junit)
