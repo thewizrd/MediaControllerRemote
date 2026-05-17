@@ -2,6 +2,7 @@
 
 package com.thewizrd.mediacontroller.remote.ui.views
 
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.Image
@@ -17,6 +18,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -62,16 +64,20 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
+import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.asImageBitmap
+import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.toArgb
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.role
@@ -248,6 +254,10 @@ fun PlayerContent(
     onMuteChanged: (Boolean) -> Unit = {},
     onPositionChanged: (Float) -> Unit = {}
 ) {
+    val configuration = LocalConfiguration.current
+    val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE &&
+            configuration.smallestScreenWidthDp < 600
+
     PlayerDynamicTheme(playerState) {
         Column(
             modifier = modifier
@@ -262,89 +272,159 @@ fun PlayerContent(
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             TopAppBar()
-            Column(
-                horizontalAlignment = Alignment.CenterHorizontally,
-                modifier = Modifier.padding(horizontal = 8.dp)
-            ) {
-                Spacer(modifier = Modifier.weight(1f))
-                PlayerAlbumArt(
-                    modifier = Modifier.weight(10f),
-                    artworkBitmap = playerState.artwork?.bitmap
-                )
-                Spacer(modifier = Modifier.height(32.dp))
-                PlayerMetadata(playerState = playerState)
-                Spacer(modifier = Modifier.height(32.dp))
-                Column(
-                    horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.weight(10f)
+
+            if (isLandscape) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 8.dp),
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    if (playerState.isRadio) {
-                        Box(
-                            contentAlignment = Alignment.Center
-                        ) {
-                            PlayerSlider()
-                            Card(
-                                colors = CardDefaults.elevatedCardColors(
-                                    containerColor = Color(
-                                        ColorUtils.blendARGB(
-                                            MaterialTheme.colorScheme.primary.toArgb(),
-                                            Color.Black.toArgb(),
-                                            0.25f
-                                        )
-                                    ),
-                                    contentColor = Color(
-                                        ColorUtils.blendARGB(
-                                            MaterialTheme.colorScheme.onPrimary.toArgb(),
-                                            Color.Black.toArgb(),
-                                            0.25f
-                                        )
-                                    )
-                                )
-                            ) {
-                                Text(
-                                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
-                                    text = "LIVE",
-                                    textAlign = TextAlign.Center,
-                                    style = MaterialTheme.typography.labelSmall,
-                                    color = LocalContentColor.current
-                                )
-                            }
-                        }
-                    } else {
-                        PlayerSlider(
-                            isSeekEnabled = playerState.seekEnabled,
-                            progress = playerState.trackData?.progress?.toFloat() ?: 0f,
-                            duration = (playerState.trackData?.duration ?: 1).toFloat(),
+                    Column(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxHeight(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        PlayerAlbumArt(
+                            modifier = Modifier
+                                .weight(1f, fill = false)
+                                .padding(top = 8.dp),
+                            artworkBitmap = playerState.artwork?.bitmap
+                        )
+                        Spacer(modifier = Modifier.height(16.dp))
+                        PlayerMetadata(playerState = playerState)
+                        Spacer(modifier = Modifier.height(8.dp))
+                    }
+                    Spacer(modifier = Modifier.width(24.dp))
+                    Column(
+                        modifier = Modifier
+                            .weight(1.25f)
+                            .fillMaxHeight(),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        PlayerControls(
+                            playerState = playerState,
+                            commandHandler = commandHandler,
+                            onVolumeChanged = onVolumeChanged,
+                            onMuteChanged = onMuteChanged,
                             onPositionChanged = onPositionChanged
                         )
                     }
-                    PlayerButtons(
-                        modifier = Modifier.padding(vertical = 8.dp),
-                        playerState = playerState,
-                        commandHandler = commandHandler
+                }
+            } else {
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .padding(horizontal = 8.dp)
+                ) {
+                    Spacer(modifier = Modifier.weight(1f))
+                    PlayerAlbumArt(
+                        modifier = Modifier.weight(10f),
+                        artworkBitmap = playerState.artwork?.bitmap
                     )
-                    if (playerState.volumeState != null) {
-                        Spacer(modifier = Modifier.height(24.dp))
-                        PlayerVolume(
-                            volume = playerState.volumeState.volume,
-                            isMuted = playerState.volumeState.isMuted,
+                    Spacer(modifier = Modifier.height(32.dp))
+                    PlayerMetadata(playerState = playerState)
+                    Spacer(modifier = Modifier.height(32.dp))
+                    Column(
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        modifier = Modifier.weight(10f)
+                    ) {
+                        PlayerControls(
+                            playerState = playerState,
+                            commandHandler = commandHandler,
                             onVolumeChanged = onVolumeChanged,
-                            onMuteChanged = onMuteChanged
+                            onMuteChanged = onMuteChanged,
+                            onPositionChanged = onPositionChanged
                         )
                     }
+                    Spacer(modifier = Modifier.weight(1f))
                 }
-                Spacer(modifier = Modifier.weight(1f))
             }
         }
     }
 }
 
 @Composable
+private fun PlayerControls(
+    playerState: AMPlayerState,
+    commandHandler: (String) -> Unit = {},
+    onVolumeChanged: (Float) -> Unit = {},
+    onMuteChanged: (Boolean) -> Unit = {},
+    onPositionChanged: (Float) -> Unit = {}
+) {
+    if (playerState.isRadio) {
+        Box(
+            contentAlignment = Alignment.Center
+        ) {
+            PlayerSlider()
+            Card(
+                colors = CardDefaults.elevatedCardColors(
+                    containerColor = Color(
+                        ColorUtils.blendARGB(
+                            MaterialTheme.colorScheme.primary.toArgb(),
+                            Color.Black.toArgb(),
+                            0.25f
+                        )
+                    ),
+                    contentColor = Color(
+                        ColorUtils.blendARGB(
+                            MaterialTheme.colorScheme.onPrimary.toArgb(),
+                            Color.Black.toArgb(),
+                            0.25f
+                        )
+                    )
+                )
+            ) {
+                Text(
+                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
+                    text = "LIVE",
+                    textAlign = TextAlign.Center,
+                    style = MaterialTheme.typography.labelSmall,
+                    color = LocalContentColor.current
+                )
+            }
+        }
+    } else {
+        PlayerSlider(
+            isSeekEnabled = playerState.seekEnabled,
+            progress = playerState.trackData?.progress?.toFloat() ?: 0f,
+            duration = (playerState.trackData?.duration ?: 1).toFloat(),
+            onPositionChanged = onPositionChanged
+        )
+    }
+    PlayerButtons(
+        modifier = Modifier.padding(vertical = 8.dp),
+        playerState = playerState,
+        commandHandler = commandHandler
+    )
+    if (playerState.volumeState != null) {
+        val configuration = LocalConfiguration.current
+        val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE &&
+                configuration.smallestScreenWidthDp < 600
+        Spacer(modifier = Modifier.height(if (isLandscape) 8.dp else 24.dp))
+        PlayerVolume(
+            volume = playerState.volumeState.volume,
+            isMuted = playerState.volumeState.isMuted,
+            onVolumeChanged = onVolumeChanged,
+            onMuteChanged = onMuteChanged
+        )
+    }
+}
+
+@Composable
 private fun TopAppBar() {
+    val configuration = LocalConfiguration.current
+    val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE &&
+            configuration.smallestScreenWidthDp < 600
+
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = 64.0.dp),
+            .heightIn(min = if (isLandscape) 8.dp else 64.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
         // Empty for now
@@ -739,11 +819,44 @@ private fun PlayerDynamicTheme(
                 dominantColorState.reset()
             }
         }
-        content()
+        Box {
+            playerState.artwork?.bitmap?.asImageBitmap()?.let {
+                ImageBackground(
+                    bitmap = it,
+                    overlay = {
+                        drawRect(surfaceColor.copy(alpha = 0.9f))
+                    }
+                )
+            }
+            content()
+        }
     }
 }
 
+@Composable
+fun ImageBackground(
+    bitmap: ImageBitmap,
+    overlay: DrawScope.() -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Image(
+        bitmap = bitmap,
+        contentDescription = null,
+        contentScale = ContentScale.Crop,
+        alignment = Alignment.Center,
+        modifier = modifier
+            .fillMaxSize()
+            .drawWithCache {
+                onDrawWithContent {
+                    drawContent()
+                    overlay()
+                }
+            }
+    )
+}
+
 @Preview(device = Devices.PHONE)
+@Preview(name = "Landscape", device = "spec:width=640dp,height=360dp,dpi=420")
 @Preview(device = Devices.TABLET)
 @Composable
 private fun PreviewPlayerContent() {
