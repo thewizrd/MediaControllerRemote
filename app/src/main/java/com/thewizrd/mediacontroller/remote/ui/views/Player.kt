@@ -1,11 +1,16 @@
-@file:OptIn(ExperimentalMaterial3Api::class)
-
 package com.thewizrd.mediacontroller.remote.ui.views
 
 import android.content.res.Configuration
 import android.graphics.Bitmap
-import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.animation.Crossfade
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
@@ -29,6 +34,7 @@ import androidx.compose.foundation.layout.sizeIn
 import androidx.compose.foundation.layout.systemBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
@@ -45,13 +51,14 @@ import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.StopCircle
 import androidx.compose.material3.Card
 import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
+import androidx.compose.material3.SliderState
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.rememberSliderState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
@@ -67,9 +74,12 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.toArgb
@@ -116,6 +126,7 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.isActive
 import java.util.concurrent.TimeUnit
 import kotlin.math.roundToInt
+import kotlin.time.Duration.Companion.seconds
 
 @Composable
 fun PlayerScreen(
@@ -131,22 +142,31 @@ fun PlayerScreen(
     val playerState by mediaCtrlrViewModel.playerState.collectAsState()
     val controllerState by mediaCtrlrViewModel.controllerState.collectAsState()
 
-    PlayerScreen(
-        modifier = modifier,
-        playerState = playerState,
-        commandHandler = { command ->
-            mediaCtrlrViewModel.sendPlayerCommand(command)
-        },
-        onVolumeChanged = { volume ->
-            mediaCtrlrViewModel.updateVolume(volume)
-        },
-        onMuteChanged = { isMuted ->
-            mediaCtrlrViewModel.setMute(isMuted)
-        },
-        onPositionChanged = { position ->
-            mediaCtrlrViewModel.updatePlayerPosition(position.toLong() * 1000)
+    Crossfade(
+        targetState = controllerState == ControllerState.CONNECTED,
+        label = "PlayerLoadingCrossfade"
+    ) { isConnected ->
+        if (isConnected) {
+            PlayerScreen(
+                modifier = modifier,
+                playerState = playerState,
+                commandHandler = { command ->
+                    mediaCtrlrViewModel.sendPlayerCommand(command)
+                },
+                onVolumeChanged = { volume ->
+                    mediaCtrlrViewModel.updateVolume(volume)
+                },
+                onMuteChanged = { isMuted ->
+                    mediaCtrlrViewModel.setMute(isMuted)
+                },
+                onPositionChanged = { position ->
+                    mediaCtrlrViewModel.updatePlayerPosition(position.toLong() * 1000)
+                }
+            )
+        } else {
+            PlayerLoadingScreen(modifier = modifier)
         }
-    )
+    }
 
     LaunchedEffect(controllerState) {
         if (controllerState == ControllerState.DISCONNECTED) {
@@ -157,7 +177,7 @@ fun PlayerScreen(
     LaunchedEffect(playerState.isPlaying) {
         while (isActive && playerState.isPlaying) {
             mediaCtrlrViewModel.updatePlayerPosition()
-            delay(1000)
+            delay(1.seconds)
         }
     }
 
@@ -237,7 +257,7 @@ fun PlayerScreen(
         }
 
         LaunchedEffect(playerState.volumeState?.volume) {
-            delay(1000)
+            delay(1.seconds)
             if (isActive && playerState.volumeState != null) {
                 keyVolume = playerState.volumeState.volume
             }
@@ -460,7 +480,6 @@ fun PlayerAlbumArt(
     }
 }
 
-@OptIn(ExperimentalFoundationApi::class)
 @Composable
 private fun PlayerMetadata(
     playerState: AMPlayerState
@@ -509,24 +528,23 @@ private fun PlayerSlider(
     duration: Float = 1f,
     onPositionChanged: (Float) -> Unit = {}
 ) {
-    val indicatorProgress: Float = if (duration > 0f && duration >= progress) {
-        progress / duration
-    } else {
-        0f
-    }
-
     Column(modifier = Modifier.fillMaxWidth()) {
         val interactionSource = remember { MutableInteractionSource() }
         val isPressed by interactionSource.collectIsPressedAsState()
         val isDragged by interactionSource.collectIsDraggedAsState()
 
-        var sliderProgress by remember { mutableFloatStateOf(progress) }
+        val sliderState = remember(duration) {
+            SliderState(
+                value = progress,
+                trackRange = 0f..duration.coerceAtLeast(0f)
+            )
+        }
         val isScrubbing = isPressed || isDragged
         var delayUpdate by remember { mutableStateOf(false) }
 
         Row(modifier = Modifier.fillMaxWidth()) {
-            val progressStr = remember(sliderProgress) {
-                sliderProgress.formatDurationString()
+            val progressStr = remember(sliderState.value) {
+                sliderState.value.formatDurationString()
             }
             val durationStr = remember(duration) {
                 duration.formatDurationString()
@@ -545,14 +563,14 @@ private fun PlayerSlider(
         }
 
         Slider(
-            modifier = Modifier.fillMaxWidth(),
-            value = sliderProgress,
+            state = sliderState,
             onValueChange = {
-                sliderProgress = it
+                sliderState.value = it
             },
-            valueRange = 0f..duration,
+            modifier = Modifier.fillMaxWidth(),
+            enabled = isSeekEnabled,
             onValueChangeFinished = {
-                onPositionChanged(sliderProgress)
+                onPositionChanged(sliderState.value)
             },
             colors = SliderDefaults.colors(
                 activeTrackColor = Color(
@@ -570,8 +588,7 @@ private fun PlayerSlider(
                     )
                 )
             ),
-            interactionSource = interactionSource,
-            enabled = isSeekEnabled
+            interactionSource = interactionSource
         )
 
         LaunchedEffect(isScrubbing) {
@@ -580,14 +597,14 @@ private fun PlayerSlider(
             }
         }
 
-        LaunchedEffect(isScrubbing, progress) {
+        LaunchedEffect(isScrubbing, progress, sliderState) {
             if (!isScrubbing) {
                 if (delayUpdate) {
                     delayUpdate = false
-                    delay(2000)
+                    delay(2.seconds)
                 }
 
-                sliderProgress = progress
+                sliderState.value = progress
             }
         }
     }
@@ -721,7 +738,10 @@ private fun PlayerVolume(
         val isPressed by interactionSource.collectIsPressedAsState()
         val isDragged by interactionSource.collectIsDraggedAsState()
 
-        var sliderProgress by remember { mutableFloatStateOf(volume) }
+        val sliderState = rememberSliderState(
+            value = volume,
+            trackRange = 0f..1f
+        )
         val isScrubbing = isPressed || isDragged
         var delayUpdate by remember { mutableStateOf(false) }
 
@@ -738,14 +758,13 @@ private fun PlayerVolume(
         )
 
         Slider(
-            modifier = Modifier.weight(1f, fill = true),
-            value = sliderProgress,
+            state = sliderState,
             onValueChange = {
-                sliderProgress = it
+                sliderState.value = it
             },
-            valueRange = 0f..1f,
+            modifier = Modifier.weight(1f, fill = true),
             onValueChangeFinished = {
-                onVolumeChanged(sliderProgress)
+                onVolumeChanged(sliderState.value)
             },
             colors = SliderDefaults.colors(
                 activeTrackColor = Color(
@@ -768,7 +787,7 @@ private fun PlayerVolume(
 
         Text(
             modifier = Modifier.widthIn(min = buttonSize),
-            text = sliderProgress.times(100).roundToInt().toString(),
+            text = sliderState.value.times(100).roundToInt().toString(),
             textAlign = TextAlign.Center,
             style = MaterialTheme.typography.labelLarge
         )
@@ -783,10 +802,10 @@ private fun PlayerVolume(
             if (!isScrubbing) {
                 if (delayUpdate) {
                     delayUpdate = false
-                    delay(1000)
+                    delay(1.seconds)
                 }
 
-                sliderProgress = volume
+                sliderState.value = volume
             }
         }
     }
@@ -881,6 +900,273 @@ private fun PreviewPlayerContent() {
     MediaControllerRemoteTheme(darkTheme = true) {
         Box {
             PlayerScreen(playerState = playerState)
+        }
+    }
+}
+
+@Composable
+private fun rememberShimmerBrush(): Brush {
+    val transition = rememberInfiniteTransition(label = "ShimmerTransition")
+    val translateAnim by transition.animateFloat(
+        initialValue = 0f,
+        targetValue = 1200f,
+        animationSpec = infiniteRepeatable(
+            animation = tween(durationMillis = 1200, easing = LinearEasing),
+            repeatMode = RepeatMode.Restart
+        ),
+        label = "ShimmerTranslate"
+    )
+
+    val baseColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+    val highlightColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.20f)
+
+    return Brush.linearGradient(
+        colors = listOf(baseColor, highlightColor, baseColor),
+        start = Offset(translateAnim - 400f, translateAnim - 400f),
+        end = Offset(translateAnim, translateAnim)
+    )
+}
+
+@Composable
+private fun ShimmerPlaceholder(
+    brush: Brush,
+    modifier: Modifier = Modifier,
+    shape: Shape = RoundedCornerShape(8.dp)
+) {
+    Box(
+        modifier = modifier
+            .clip(shape)
+            .background(brush)
+    )
+}
+
+@Composable
+fun PlayerLoadingScreen(
+    modifier: Modifier = Modifier
+) {
+    Surface(modifier) {
+        PlayerLoadingContent()
+    }
+}
+
+@Composable
+private fun PlayerLoadingContent(
+    modifier: Modifier = Modifier
+) {
+    val configuration = LocalConfiguration.current
+    val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE &&
+            configuration.smallestScreenWidthDp < 600
+    val shimmerBrush = rememberShimmerBrush()
+
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .verticalGradientScrim(
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.50f),
+                startYPercentage = 1f,
+                endYPercentage = 0f
+            )
+            .systemBarsPadding()
+            .padding(horizontal = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        TopAppBar()
+
+        if (isLandscape) {
+            Row(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxHeight(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    ShimmerPlaceholder(
+                        brush = shimmerBrush,
+                        shape = MaterialTheme.shapes.medium,
+                        modifier = Modifier
+                            .weight(1f, fill = false)
+                            .padding(top = 8.dp)
+                            .sizeIn(maxWidth = 500.dp, maxHeight = 500.dp)
+                            .aspectRatio(1f)
+                    )
+                    Spacer(modifier = Modifier.height(16.dp))
+                    PlayerMetadataPlaceholder(brush = shimmerBrush)
+                    Spacer(modifier = Modifier.height(8.dp))
+                }
+                Spacer(modifier = Modifier.width(24.dp))
+                Column(
+                    modifier = Modifier
+                        .weight(1.25f)
+                        .fillMaxHeight(),
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    verticalArrangement = Arrangement.Center
+                ) {
+                    PlayerControlsPlaceholder(
+                        brush = shimmerBrush,
+                        isLandscape = true
+                    )
+                }
+            }
+        } else {
+            Column(
+                horizontalAlignment = Alignment.CenterHorizontally,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(horizontal = 8.dp)
+            ) {
+                Spacer(modifier = Modifier.weight(1f))
+                ShimmerPlaceholder(
+                    brush = shimmerBrush,
+                    shape = MaterialTheme.shapes.medium,
+                    modifier = Modifier
+                        .weight(10f)
+                        .sizeIn(maxWidth = 500.dp, maxHeight = 500.dp)
+                        .aspectRatio(1f)
+                )
+                Spacer(modifier = Modifier.height(32.dp))
+                PlayerMetadataPlaceholder(brush = shimmerBrush)
+                Spacer(modifier = Modifier.height(32.dp))
+                Column(
+                    horizontalAlignment = Alignment.CenterHorizontally,
+                    modifier = Modifier.weight(10f)
+                ) {
+                    PlayerControlsPlaceholder(
+                        brush = shimmerBrush,
+                        isLandscape = false
+                    )
+                }
+                Spacer(modifier = Modifier.weight(1f))
+            }
+        }
+    }
+}
+
+@Composable
+private fun PlayerMetadataPlaceholder(
+    brush: Brush
+) {
+    Column(
+        modifier = Modifier.heightIn(min = 24.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        ShimmerPlaceholder(
+            brush = brush,
+            shape = CircleShape,
+            modifier = Modifier
+                .width(200.dp)
+                .height(24.dp)
+        )
+        ShimmerPlaceholder(
+            brush = brush,
+            shape = CircleShape,
+            modifier = Modifier
+                .width(140.dp)
+                .height(16.dp)
+        )
+        ShimmerPlaceholder(
+            brush = brush,
+            shape = CircleShape,
+            modifier = Modifier
+                .width(110.dp)
+                .height(16.dp)
+        )
+    }
+}
+
+@Composable
+private fun PlayerControlsPlaceholder(
+    brush: Brush,
+    isLandscape: Boolean
+) {
+    // Slider placeholder
+    Column(modifier = Modifier.fillMaxWidth()) {
+        Row(modifier = Modifier.fillMaxWidth()) {
+            ShimmerPlaceholder(
+                brush = brush,
+                shape = CircleShape,
+                modifier = Modifier
+                    .width(36.dp)
+                    .height(14.dp)
+            )
+            Spacer(Modifier.weight(1f, fill = true))
+            ShimmerPlaceholder(
+                brush = brush,
+                shape = CircleShape,
+                modifier = Modifier
+                    .width(36.dp)
+                    .height(14.dp)
+            )
+        }
+        Spacer(modifier = Modifier.height(16.dp))
+        ShimmerPlaceholder(
+            brush = brush,
+            shape = CircleShape,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(8.dp)
+        )
+        Spacer(modifier = Modifier.height(16.dp))
+    }
+
+    // Buttons placeholder
+    Row(
+        modifier = Modifier
+            .padding(vertical = 8.dp)
+            .fillMaxWidth(),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.SpaceEvenly
+    ) {
+        ShimmerPlaceholder(brush = brush, shape = CircleShape, modifier = Modifier.size(32.dp))
+        Spacer(modifier = Modifier.width(4.dp))
+        ShimmerPlaceholder(brush = brush, shape = CircleShape, modifier = Modifier.size(48.dp))
+        ShimmerPlaceholder(brush = brush, shape = CircleShape, modifier = Modifier.size(72.dp))
+        ShimmerPlaceholder(brush = brush, shape = CircleShape, modifier = Modifier.size(48.dp))
+        Spacer(modifier = Modifier.width(4.dp))
+        ShimmerPlaceholder(brush = brush, shape = CircleShape, modifier = Modifier.size(32.dp))
+    }
+
+    // Volume placeholder
+    Spacer(modifier = Modifier.height(if (isLandscape) 8.dp else 24.dp))
+    Row(
+        modifier = Modifier
+            .widthIn(max = 600.dp)
+            .fillMaxWidth(fraction = 0.6f),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
+    ) {
+        ShimmerPlaceholder(brush = brush, shape = CircleShape, modifier = Modifier.size(32.dp))
+        ShimmerPlaceholder(
+            brush = brush,
+            shape = CircleShape,
+            modifier = Modifier
+                .weight(1f, fill = true)
+                .height(8.dp)
+        )
+        ShimmerPlaceholder(
+            brush = brush,
+            shape = CircleShape,
+            modifier = Modifier
+                .width(32.dp)
+                .height(16.dp)
+        )
+    }
+}
+
+@Preview(device = Devices.PHONE)
+@Preview(name = "Landscape", device = "spec:width=640dp,height=360dp,dpi=420")
+@Preview(device = Devices.TABLET)
+@Composable
+private fun PreviewPlayerLoadingContent() {
+    MediaControllerRemoteTheme(darkTheme = true) {
+        Box {
+            PlayerLoadingScreen()
         }
     }
 }

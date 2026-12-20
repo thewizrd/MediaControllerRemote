@@ -123,6 +123,8 @@ fun DiscoveryView(
     onRequestConnect: (Uri) -> Unit = {},
     onError: (ErrorMessage) -> Unit = {}
 ) {
+    var showManualConnectDialog by remember { mutableStateOf(false) }
+
     Box(
         modifier = modifier.fillMaxWidth(),
         contentAlignment = Alignment.Center
@@ -151,7 +153,6 @@ fun DiscoveryView(
 
                 else -> {
                     // Unknown state; not found
-                    var showManualConnectDialog by remember { mutableStateOf(false) }
                     Text(text = stringResource(id = R.string.message_remote_service_not_found))
                     FilledTonalButton(
                         modifier = Modifier.padding(ButtonDefaults.ButtonWithIconContentPadding),
@@ -167,7 +168,10 @@ fun DiscoveryView(
                     }
                     FilledTonalButton(
                         modifier = Modifier.padding(ButtonDefaults.ButtonWithIconContentPadding),
-                        onClick = { showManualConnectDialog = true }
+                        onClick = {
+                            onStopDiscovery()
+                            showManualConnectDialog = true
+                        }
                     ) {
                         Icon(
                             modifier = Modifier.size(ButtonDefaults.IconSize),
@@ -177,54 +181,65 @@ fun DiscoveryView(
                         Spacer(modifier = Modifier.width(ButtonDefaults.IconSpacing))
                         Text(text = stringResource(R.string.label_connect))
                     }
-
-                    if (showManualConnectDialog) {
-                        var text by remember { mutableStateOf("") }
-
-                        AlertDialog(
-                            onDismissRequest = {
-                                text = ""
-                                showManualConnectDialog = false
-                            },
-                            title = {
-                                Text(stringResource(R.string.prompt_connect_remote))
-                            },
-                            text = {
-                                TextField(
-                                    value = text,
-                                    onValueChange = { text = it },
-                                    singleLine = true,
-                                    placeholder = {
-                                        Text("ex.) 127.0.0.1:50000")
-                                    }
-                                )
-                            },
-                            confirmButton = {
-                                TextButton(
-                                    onClick = {
-                                        val uri = if (!text.startsWith("http")) {
-                                            "http://${text}".toUri()
-                                        } else {
-                                            text.toUri()
-                                        }
-
-                                        if (uri.scheme != null && uri.host != null && uri.port != -1) {
-                                            onRequestConnect(uri)
-                                        } else {
-                                            onError(ErrorMessage.String("Invalid service address"))
-                                        }
-
-                                        showManualConnectDialog = false
-                                    }
-                                ) {
-                                    Text(text = stringResource(android.R.string.ok))
-                                }
-                            },
-                        )
-                    }
                 }
             }
         }
+    }
+
+    if (showManualConnectDialog && discoveryState != DiscoveryState.DISCOVERED) {
+        var text by remember { mutableStateOf("") }
+
+        AlertDialog(
+            onDismissRequest = {
+                text = ""
+                showManualConnectDialog = false
+            },
+            title = {
+                Text(stringResource(R.string.prompt_connect_remote))
+            },
+            text = {
+                TextField(
+                    value = text,
+                    onValueChange = { text = it },
+                    singleLine = true,
+                    placeholder = {
+                        Text("ex.) 127.0.0.1:50000")
+                    }
+                )
+            },
+            dismissButton = {
+                TextButton(
+                    onClick = {
+                        text = ""
+                        showManualConnectDialog = false
+                    }
+                ) {
+                    Text(text = stringResource(android.R.string.cancel))
+                }
+            },
+            confirmButton = {
+                TextButton(
+                    onClick = {
+                        val address = text.trim()
+                        val uri = if (!address.startsWith("http")) {
+                            "http://$address".toUri()
+                        } else {
+                            address.toUri()
+                        }
+
+                        if (uri.scheme != null && uri.host != null && uri.port != -1) {
+                            onRequestConnect(uri)
+                        } else {
+                            onError(ErrorMessage.String("Invalid service address"))
+                        }
+
+                        showManualConnectDialog = false
+                    }
+                ) {
+                    Text(text = stringResource(android.R.string.ok))
+                }
+            },
+        )
     }
 }
 

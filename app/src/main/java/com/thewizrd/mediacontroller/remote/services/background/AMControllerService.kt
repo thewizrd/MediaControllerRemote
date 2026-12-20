@@ -61,6 +61,7 @@ import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.util.concurrent.TimeUnit
 import androidx.media3.session.R as mediaSessionRes
@@ -249,12 +250,14 @@ class AMControllerService : CustomMediaControllerService() {
     }
 
     fun stopService() {
-        startedByUser = false
-        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
-        stopSelf()
+        Util.postOrRun(mainHandler) {
+            startedByUser = false
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+            stopSelf()
 
-        // Release media session
-        releaseMediaSession()
+            // Release media session
+            releaseMediaSession()
+        }
     }
 
     private fun releaseMediaSession() {
@@ -294,12 +297,14 @@ class AMControllerService : CustomMediaControllerService() {
     private fun initializeAMRemote() {
         if (!isConnected) {
             scope.launch {
-                val vm = amRemoteViewModel.value
+                val vm = withContext(Dispatchers.Main.immediate) {
+                    amRemoteViewModel.value
+                }
 
                 vm.updatePlayerState(true)
                 vm.startPolling()
 
-                scope.launch {
+                scope.launch(Dispatchers.Main.immediate) {
                     vm.connectionErrors.collectLatest {
                         if (it is IOException) {
                             isConnected = false
@@ -308,7 +313,7 @@ class AMControllerService : CustomMediaControllerService() {
                     }
                 }
 
-                scope.launch {
+                scope.launch(Dispatchers.Main.immediate) {
                     vm.playerState.collect { state ->
                         val oldState = playerState
 
@@ -333,8 +338,10 @@ class AMControllerService : CustomMediaControllerService() {
             }.first()
 
             if (url != null) {
-                baseServiceUrl = url
-                initializeAMRemote()
+                withContext(Dispatchers.Main.immediate) {
+                    baseServiceUrl = url
+                    initializeAMRemote()
+                }
             }
         }
 
@@ -396,6 +403,8 @@ class AMControllerService : CustomMediaControllerService() {
                 Player.STATE_READY
             }
         }
+
+        override fun isLoading(): Boolean = playerState == null
 
         override fun setPlayWhenReady(playWhenReady: Boolean) {
             scope.launch {
@@ -606,7 +615,12 @@ class AMControllerService : CustomMediaControllerService() {
         }
 
         fun invalidatePlayerState(oldState: AMPlayerState?, newState: AMPlayerState) {
-            mainHandler.post {
+            Util.postOrRun(mainHandler) {
+                if (oldState == null) {
+                    listeners.queueEvent(Player.EVENT_IS_LOADING_CHANGED) {
+                        it.onIsLoadingChanged(isLoading)
+                    }
+                }
                 if (newState.trackData?.getKey() != oldState?.trackData?.getKey() ||
                     newState.artwork != oldState?.artwork ||
                     newState.trackData?.duration != oldState?.trackData?.duration
@@ -994,21 +1008,28 @@ class AMControllerService : CustomMediaControllerService() {
     }
 
     private inner class AMMediaSessionCallback : MediaSession.Callback {
-        override fun onConnect(
+        override fun onConnectAsync(
             session: MediaSession,
             controller: MediaSession.ControllerInfo
-        ): MediaSession.ConnectionResult {
-            val connectionResult = super.onConnect(session, controller)
+        ): ListenableFuture<MediaSession.ConnectionResult> {
+            val connectionResult =
+                MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller).build()
             val availableSessionCommands = connectionResult.availableSessionCommands.buildUpon()
-                .add(SessionCommand(SESSION_CMD_TOGGLE_SHUFFLE_OFF, Bundle.EMPTY))
-                .add(SessionCommand(SESSION_CMD_TOGGLE_SHUFFLE_ON, Bundle.EMPTY))
-                .add(SessionCommand(SESSION_CMD_TOGGLE_REPEAT_OFF, Bundle.EMPTY))
-                .add(SessionCommand(SESSION_CMD_TOGGLE_REPEAT_ONE, Bundle.EMPTY))
-                .add(SessionCommand(SESSION_CMD_TOGGLE_REPEAT_ALL, Bundle.EMPTY))
+                .apply {
+                    if (controller.isTrusted) {
+                        add(SessionCommand(SESSION_CMD_TOGGLE_SHUFFLE_OFF, Bundle.EMPTY))
+                        add(SessionCommand(SESSION_CMD_TOGGLE_SHUFFLE_ON, Bundle.EMPTY))
+                        add(SessionCommand(SESSION_CMD_TOGGLE_REPEAT_OFF, Bundle.EMPTY))
+                        add(SessionCommand(SESSION_CMD_TOGGLE_REPEAT_ONE, Bundle.EMPTY))
+                        add(SessionCommand(SESSION_CMD_TOGGLE_REPEAT_ALL, Bundle.EMPTY))
+                    }
+                }
+                .build()
 
-            return MediaSession.ConnectionResult.accept(
-                availableSessionCommands.build(),
-                connectionResult.availablePlayerCommands
+            return Futures.immediateFuture(
+                MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller)
+                    .setAvailableSessionCommands(availableSessionCommands)
+                    .build()
             )
         }
 

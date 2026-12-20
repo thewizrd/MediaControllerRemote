@@ -68,11 +68,10 @@ class MDnsDiscoveryViewModel(app: Application) : BaseDiscoveryViewModel(app) {
     }
 
     override fun stopDiscovery() {
-        stopDiscoveryTimer()
         browserJob?.cancel()
         browserJob = null
 
-        resetServiceState()
+        super.stopDiscovery()
     }
 
     private fun serviceResolved(service: BonjourService) {

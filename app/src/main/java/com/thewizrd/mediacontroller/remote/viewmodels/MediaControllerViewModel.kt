@@ -66,10 +66,12 @@ class MediaControllerViewModel(private val ctx: Application) : AndroidViewModel(
                         .await()
                         .also {
                             it.addListener(mediaControllerListener)
-                            _controllerState.update { ControllerState.CONNECTED }
                             controller = it
 
-                            updatePlayerState()
+                            if (!it.isLoading) {
+                                updatePlayerState()
+                                _controllerState.update { ControllerState.CONNECTED }
+                            }
                         }
                 }
             }
@@ -183,12 +185,16 @@ class MediaControllerViewModel(private val ctx: Application) : AndroidViewModel(
     private val mediaControllerListener = object : Player.Listener {
         override fun onEvents(player: Player, events: Player.Events) {
             if (events.containsAny(
+                    Player.EVENT_IS_LOADING_CHANGED,
                     Player.EVENT_METADATA,
                     Player.EVENT_MEDIA_METADATA_CHANGED,
                     Player.EVENT_PLAYLIST_METADATA_CHANGED
                 )
             ) {
-                updatePlayerState()
+                if (!player.isLoading) {
+                    updatePlayerState()
+                    _controllerState.update { ControllerState.CONNECTED }
+                }
             } else {
                 if (events.containsAny(
                         Player.EVENT_PLAYBACK_STATE_CHANGED,

@@ -77,13 +77,13 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    override fun onResume() {
-        super.onResume()
+    override fun onStart() {
+        super.onStart()
         mDnsDiscoveryViewModel.init()
     }
 
-    override fun onPause() {
-        super.onPause()
+    override fun onStop() {
+        super.onStop()
         mDnsDiscoveryViewModel.stopDiscovery()
         customViewModelStoreOwner.viewModelStore.clear()
         if (isServiceRunning(AMControllerService::class.java)) {

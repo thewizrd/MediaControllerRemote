@@ -3,6 +3,7 @@ package com.thewizrd.mediacontroller.remote.viewmodels
 import android.app.Application
 import android.net.Uri
 import android.util.Log
+import androidx.annotation.CallSuper
 import androidx.annotation.StringRes
 import androidx.datastore.preferences.core.edit
 import androidx.lifecycle.AndroidViewModel
@@ -12,9 +13,11 @@ import com.thewizrd.mediacontroller.remote.preferences.PREFKEY_LASTSERVICEADDRES
 import com.thewizrd.mediacontroller.remote.preferences.dataStore
 import com.thewizrd.mediacontroller.remote.services.AMRemoteService
 import com.thewizrd.mediacontroller.remote.utils.ErrorMessage
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharedFlow
@@ -38,6 +41,8 @@ abstract class BaseDiscoveryViewModel(private val app: Application) : AndroidVie
         const val SERVICE_NAME = "am-remote"
     }
 
+    private var initJob: Job? = null
+    private var connectJob: Job? = null
     private var discoveryTimer: Job? = null
     protected open var DISCOVERY_TIMEOUT: Long = 30000
 
@@ -59,10 +64,21 @@ abstract class BaseDiscoveryViewModel(private val app: Application) : AndroidVie
     }
 
     abstract fun initializeDiscovery()
-    abstract fun stopDiscovery()
+
+    @CallSuper
+    open fun stopDiscovery() {
+        initJob?.cancel()
+        initJob = null
+        connectJob?.cancel()
+        connectJob = null
+        stopDiscoveryTimer()
+        resetServiceState()
+    }
 
     fun init() {
-        viewModelScope.launch {
+        stopDiscovery()
+
+        initJob = viewModelScope.launch {
             // Update to searching state
             _remoteServiceState.update {
                 it.copy(
@@ -76,6 +92,8 @@ abstract class BaseDiscoveryViewModel(private val app: Application) : AndroidVie
             val isAvailable =
                 !lastServerAddress.isNullOrBlank() && checkServerAvailability(lastServerAddress)
 
+            ensureActive()
+
             if (isAvailable) {
                 _remoteServiceState.update {
                     it.copy(
@@ -84,8 +102,6 @@ abstract class BaseDiscoveryViewModel(private val app: Application) : AndroidVie
                     )
                 }
             } else {
-                // Failed to connect; update state
-                resetServiceState()
                 // Fallback to discovery
                 initializeDiscovery()
             }
@@ -115,6 +131,7 @@ abstract class BaseDiscoveryViewModel(private val app: Application) : AndroidVie
                 // If we get here, we're good
                 true
             }.getOrElse {
+                if (it is CancellationException) throw it
                 Log.e("BaseDiscovery", "Error", it)
                 false
             }
@@ -159,7 +176,9 @@ abstract class BaseDiscoveryViewModel(private val app: Application) : AndroidVie
     fun requestConnect(uri: Uri) {
         val serviceAddress = "http://${uri.host}:${uri.port}"
 
-        viewModelScope.launch {
+        stopDiscovery()
+
+        connectJob = viewModelScope.launch {
             // Update to searching state
             _remoteServiceState.update {
                 it.copy(
@@ -169,7 +188,11 @@ abstract class BaseDiscoveryViewModel(private val app: Application) : AndroidVie
             }
 
             // Verify if service available
-            if (checkServerAvailability(serviceAddress)) {
+            val isAvailable = checkServerAvailability(serviceAddress)
+
+            ensureActive()
+
+            if (isAvailable) {
                 // Store server address
                 saveLastServiceAddress(serviceAddress)
 
