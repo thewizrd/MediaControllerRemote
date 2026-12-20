@@ -57,6 +57,7 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
@@ -114,10 +115,18 @@ class AMControllerService : CustomMediaControllerService() {
         }
 
         fun stopServiceIfNeeded(context: Context) {
-            context.startService(
-                Intent(context.applicationContext, AMControllerService::class.java)
-                    .setAction(ACTION_STOP_SERVICE_IF_NEEDED)
-            )
+            runCatching {
+                context.startService(
+                    Intent(context.applicationContext, AMControllerService::class.java)
+                        .setAction(ACTION_STOP_SERVICE_IF_NEEDED)
+                )
+            }.onFailure { e ->
+                if (e is IllegalStateException) {
+                    Log.w("AMController", "Unable to send stopServiceIfNeeded in background", e)
+                } else {
+                    throw e
+                }
+            }
         }
 
         fun requestAction(context: Context, action: String) {
@@ -139,13 +148,14 @@ class AMControllerService : CustomMediaControllerService() {
     private lateinit var mainHandler: Handler
 
     private var mediaSession: MediaSession? = null
-    private lateinit var baseServiceUrl: String
+    private var baseServiceUrl: String? = null
     private var playerState: AMPlayerState? = null
 
     private lateinit var amRemoteViewModel: Lazy<AMRemoteViewModel>
 
     private var startedByUser = false
     private var isConnected = false
+    private var remoteConnectionJob: Job? = null
     private var progressJob: Job? = null
 
     override fun onCreate() {
@@ -165,18 +175,52 @@ class AMControllerService : CustomMediaControllerService() {
             }
         actionFactory = AMActionFactory()
 
-        amRemoteViewModel = viewModels<AMRemoteViewModel>(
+        amRemoteViewModel = createRemoteViewModelLazy()
+
+        initializeSessionAndPlayer()
+        setListener(MediaSessionServiceListener())
+    }
+
+    private fun createRemoteViewModelLazy(): Lazy<AMRemoteViewModel> {
+        return viewModels<AMRemoteViewModel>(
             factoryProducer = {
                 viewModelFactory {
                     initializer {
-                        AMRemoteViewModel(baseServiceUrl)
+                        val url = checkNotNull(baseServiceUrl) {
+                            "baseServiceUrl must be initialized before creating AMRemoteViewModel"
+                        }
+                        AMRemoteViewModel(url)
                     }
                 }
             }
         )
+    }
 
-        initializeSessionAndPlayer()
-        setListener(MediaSessionServiceListener())
+    private inline fun launchWithInitializedViewModel(
+        crossinline block: suspend (AMRemoteViewModel) -> Unit
+    ) {
+        val vm = if (amRemoteViewModel.isInitialized()) {
+            amRemoteViewModel.value
+        } else {
+            return
+        }
+        scope.launch {
+            block(vm)
+        }
+    }
+
+    private fun resetRemoteConnection() {
+        remoteConnectionJob?.cancel()
+        remoteConnectionJob = null
+        progressJob?.cancel()
+        progressJob = null
+        if (amRemoteViewModel.isInitialized()) {
+            amRemoteViewModel.value.stopPolling()
+        }
+        viewModelStore.clear()
+        amRemoteViewModel = createRemoteViewModelLazy()
+        isConnected = false
+        playerState = null
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -186,48 +230,44 @@ class AMControllerService : CustomMediaControllerService() {
             ACTION_START_SERVICE -> {
                 startedByUser = true
                 intent.getStringExtra(EXTRA_SERVICE_URL)?.let { url ->
-                    baseServiceUrl = url
+                    initializeSessionAndPlayer()
+                    if (url != baseServiceUrl) {
+                        if (isConnected || amRemoteViewModel.isInitialized()) {
+                            resetRemoteConnection()
+                        }
+                        baseServiceUrl = url
+                    }
                     initializeAMRemote()
                 } ?: stopService()
             }
 
             ACTION_PLAY_PAUSE_STOP -> {
-                scope.launch {
-                    if (amRemoteViewModel.isInitialized()) {
-                        amRemoteViewModel.value.sendCommand(AppleMusicControlButtons.PLAYPAUSESTOP)
-                    }
+                launchWithInitializedViewModel { vm ->
+                    vm.sendCommand(AppleMusicControlButtons.PLAYPAUSESTOP)
                 }
             }
 
             ACTION_SKIP_BACK -> {
-                scope.launch {
-                    if (amRemoteViewModel.isInitialized()) {
-                        amRemoteViewModel.value.sendCommand(AppleMusicControlButtons.SKIPBACK)
-                    }
+                launchWithInitializedViewModel { vm ->
+                    vm.sendCommand(AppleMusicControlButtons.SKIPBACK)
                 }
             }
 
             ACTION_SKIP_FORWARD -> {
-                scope.launch {
-                    if (amRemoteViewModel.isInitialized()) {
-                        amRemoteViewModel.value.sendCommand(AppleMusicControlButtons.SKIPFORWARD)
-                    }
+                launchWithInitializedViewModel { vm ->
+                    vm.sendCommand(AppleMusicControlButtons.SKIPFORWARD)
                 }
             }
 
             ACTION_TOGGLE_SHUFFLE -> {
-                scope.launch {
-                    if (amRemoteViewModel.isInitialized()) {
-                        amRemoteViewModel.value.sendCommand(AppleMusicControlButtons.SHUFFLE)
-                    }
+                launchWithInitializedViewModel { vm ->
+                    vm.sendCommand(AppleMusicControlButtons.SHUFFLE)
                 }
             }
 
             ACTION_TOGGLE_REPEAT -> {
-                scope.launch {
-                    if (amRemoteViewModel.isInitialized()) {
-                        amRemoteViewModel.value.sendCommand(AppleMusicControlButtons.REPEAT)
-                    }
+                launchWithInitializedViewModel { vm ->
+                    vm.sendCommand(AppleMusicControlButtons.REPEAT)
                 }
             }
 
@@ -236,11 +276,8 @@ class AMControllerService : CustomMediaControllerService() {
             }
 
             ACTION_STOP_SERVICE_IF_NEEDED -> {
-                mediaSession?.let {
-                    if (shouldStopForeground(it)) {
-                        stopService()
-                    }
-                } ?: {
+                val session = mediaSession
+                if (session == null || shouldStopForeground(session)) {
                     stopService()
                 }
             }
@@ -252,6 +289,8 @@ class AMControllerService : CustomMediaControllerService() {
     fun stopService() {
         Util.postOrRun(mainHandler) {
             startedByUser = false
+            resetRemoteConnection()
+            baseServiceUrl = null
             ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
             stopSelf()
 
@@ -270,6 +309,8 @@ class AMControllerService : CustomMediaControllerService() {
         if (BuildConfig.DEBUG) {
             Log.d("AMController", "onDestroy")
         }
+        remoteConnectionJob?.cancel()
+        remoteConnectionJob = null
         runCatching {
             if (amRemoteViewModel.isInitialized()) {
                 amRemoteViewModel.value.stopPolling()
@@ -278,6 +319,7 @@ class AMControllerService : CustomMediaControllerService() {
         progressJob?.cancel()
         scope.cancel()
         isConnected = false
+        playerState = null
         releaseMediaSession()
         super.onDestroy()
     }
@@ -295,25 +337,35 @@ class AMControllerService : CustomMediaControllerService() {
     }
 
     private fun initializeAMRemote() {
-        if (!isConnected) {
-            scope.launch {
+        if (!isConnected && baseServiceUrl != null) {
+            isConnected = true
+            remoteConnectionJob?.cancel()
+            remoteConnectionJob = scope.launch {
                 val vm = withContext(Dispatchers.Main.immediate) {
                     amRemoteViewModel.value
                 }
 
-                vm.updatePlayerState(true)
+                val initialResult = vm.updatePlayerState(true)
+                ensureActive()
+
+                if (initialResult.isFailure) {
+                    withContext(Dispatchers.Main.immediate) {
+                        stopService()
+                    }
+                    return@launch
+                }
+
                 vm.startPolling()
 
-                scope.launch(Dispatchers.Main.immediate) {
+                launch(Dispatchers.Main.immediate) {
                     vm.connectionErrors.collectLatest {
                         if (it is IOException) {
-                            isConnected = false
                             stopService()
                         }
                     }
                 }
 
-                scope.launch(Dispatchers.Main.immediate) {
+                launch(Dispatchers.Main.immediate) {
                     vm.playerState.collect { state ->
                         val oldState = playerState
 
@@ -326,21 +378,23 @@ class AMControllerService : CustomMediaControllerService() {
                     }
                 }
             }
-
-            isConnected = true
         }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {
-        scope.launch {
-            val url = applicationContext.dataStore.data.map {
-                it[PREFKEY_LASTSERVICEADDRESS]
-            }.first()
+        if (!isConnected && baseServiceUrl == null) {
+            scope.launch {
+                val url = applicationContext.dataStore.data.map {
+                    it[PREFKEY_LASTSERVICEADDRESS]
+                }.first()
 
-            if (url != null) {
-                withContext(Dispatchers.Main.immediate) {
-                    baseServiceUrl = url
-                    initializeAMRemote()
+                if (url != null) {
+                    withContext(Dispatchers.Main.immediate) {
+                        if (!isConnected && baseServiceUrl == null) {
+                            baseServiceUrl = url
+                            initializeAMRemote()
+                        }
+                    }
                 }
             }
         }
@@ -349,11 +403,8 @@ class AMControllerService : CustomMediaControllerService() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        mediaSession?.player?.let { player ->
-            if (!player.playWhenReady || player.mediaItemCount == 0) {
-                stopService()
-            }
-        } ?: {
+        val player = mediaSession?.player
+        if (player == null || !player.playWhenReady || player.mediaItemCount == 0) {
             stopService()
         }
     }
@@ -407,9 +458,8 @@ class AMControllerService : CustomMediaControllerService() {
         override fun isLoading(): Boolean = playerState == null
 
         override fun setPlayWhenReady(playWhenReady: Boolean) {
-            scope.launch {
-                val result =
-                    amRemoteViewModel.value.sendCommand(AppleMusicControlButtons.PLAYPAUSESTOP)
+            launchWithInitializedViewModel { vm ->
+                val result = vm.sendCommand(AppleMusicControlButtons.PLAYPAUSESTOP)
 
                 if (result.isSuccess && !playWhenReady) {
                     progressJob?.cancel()
@@ -420,8 +470,8 @@ class AMControllerService : CustomMediaControllerService() {
         override fun getPlayWhenReady(): Boolean = playerState?.isPlaying == true
 
         override fun setRepeatMode(repeatMode: Int) {
-            scope.launch {
-                amRemoteViewModel.value.sendCommand(AppleMusicControlButtons.REPEAT)
+            launchWithInitializedViewModel { vm ->
+                vm.sendCommand(AppleMusicControlButtons.REPEAT)
             }
         }
 
@@ -434,8 +484,8 @@ class AMControllerService : CustomMediaControllerService() {
         }
 
         override fun setShuffleModeEnabled(shuffleModeEnabled: Boolean) {
-            scope.launch {
-                amRemoteViewModel.value.sendCommand(AppleMusicControlButtons.SHUFFLE)
+            launchWithInitializedViewModel { vm ->
+                vm.sendCommand(AppleMusicControlButtons.SHUFFLE)
             }
         }
 
@@ -447,20 +497,20 @@ class AMControllerService : CustomMediaControllerService() {
             seekCommand: Int,
             isRepeatingCurrentItem: Boolean
         ) {
-            scope.launch {
+            launchWithInitializedViewModel { vm ->
                 when (seekCommand) {
                     COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
                     COMMAND_SEEK_TO_NEXT -> {
-                        amRemoteViewModel.value.sendCommand(AppleMusicControlButtons.SKIPFORWARD)
+                        vm.sendCommand(AppleMusicControlButtons.SKIPFORWARD)
                     }
 
                     COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
                     COMMAND_SEEK_TO_PREVIOUS -> {
-                        amRemoteViewModel.value.sendCommand(AppleMusicControlButtons.SKIPBACK)
+                        vm.sendCommand(AppleMusicControlButtons.SKIPBACK)
                     }
 
                     COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM -> {
-                        amRemoteViewModel.value.updatePlaybackPosition(
+                        vm.updatePlaybackPosition(
                             positionMs.toDouble().div(1000)
                         )
                     }
@@ -475,8 +525,8 @@ class AMControllerService : CustomMediaControllerService() {
         }
 
         override fun setVolume(volume: Float) {
-            scope.launch {
-                amRemoteViewModel.value.updateVolume(volume)
+            launchWithInitializedViewModel { vm ->
+                vm.updateVolume(volume)
             }
         }
 
@@ -493,8 +543,8 @@ class AMControllerService : CustomMediaControllerService() {
 
         @Deprecated("Deprecated in Java")
         override fun setDeviceVolume(volume: Int) {
-            scope.launch {
-                amRemoteViewModel.value.updateVolume(volume / 100f)
+            launchWithInitializedViewModel { vm ->
+                vm.updateVolume(volume / 100f)
             }
         }
 
@@ -508,8 +558,8 @@ class AMControllerService : CustomMediaControllerService() {
 
         @Deprecated("Deprecated in Java")
         override fun setDeviceMuted(muted: Boolean) {
-            scope.launch {
-                amRemoteViewModel.value.setMute(muted)
+            launchWithInitializedViewModel { vm ->
+                vm.setMute(muted)
             }
         }
 

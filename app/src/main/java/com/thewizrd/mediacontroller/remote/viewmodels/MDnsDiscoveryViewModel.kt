@@ -4,10 +4,13 @@ import android.app.Application
 import android.util.Log
 import androidx.lifecycle.viewModelScope
 import com.github.druk.rx2dnssd.BonjourService
+import com.github.druk.rx2dnssd.Rx2Dnssd
 import com.github.druk.rx2dnssd.Rx2DnssdEmbedded
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.cancellable
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.flowOn
@@ -20,17 +23,29 @@ import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.reactive.asFlow
 
-class MDnsDiscoveryViewModel(app: Application) : BaseDiscoveryViewModel(app) {
+open class MDnsDiscoveryViewModel internal constructor(
+    app: Application,
+    private val dnssd: Rx2Dnssd,
+    private val ioDispatcher: CoroutineDispatcher
+) : BaseDiscoveryViewModel(app) {
     companion object {
         const val TAG = "MDnsDiscovery"
     }
 
-    private val dnssd = Rx2DnssdEmbedded(app.applicationContext)
+    constructor(app: Application) : this(
+        app = app,
+        dnssd = Rx2DnssdEmbedded(app.applicationContext),
+        ioDispatcher = Dispatchers.IO
+    )
+
     private var browserJob: Job? = null
+    private var resolveJob: Job? = null
 
     override fun initializeDiscovery() {
         stopDiscoveryTimer()
         browserJob?.cancel()
+        resolveJob?.cancel()
+        resolveJob = null
 
         browserJob = dnssd.browse(SERVICE_TYPE, "local.")
             .compose(dnssd.resolve())
@@ -61,7 +76,7 @@ class MDnsDiscoveryViewModel(app: Application) : BaseDiscoveryViewModel(app) {
                     }
                 }
             }
-            .flowOn(Dispatchers.IO)
+            .flowOn(ioDispatcher)
             .launchIn(viewModelScope)
 
         startDiscoveryTimer()
@@ -70,6 +85,8 @@ class MDnsDiscoveryViewModel(app: Application) : BaseDiscoveryViewModel(app) {
     override fun stopDiscovery() {
         browserJob?.cancel()
         browserJob = null
+        resolveJob?.cancel()
+        resolveJob = null
 
         super.stopDiscovery()
     }
@@ -78,13 +95,21 @@ class MDnsDiscoveryViewModel(app: Application) : BaseDiscoveryViewModel(app) {
         // Service found; stop timer
         stopDiscoveryTimer()
 
-        val serviceAddress = "http://${service.inetAddresses.first().hostAddress}:${service.port}"
+        val hostAddress = service.inetAddresses.firstOrNull()?.hostAddress ?: return
+        val serviceAddress = "http://${hostAddress}:${service.port}"
 
-        viewModelScope.launch {
+        resolveJob?.cancel()
+        resolveJob = viewModelScope.launch {
             // Verify if service available
-            if (checkServerAvailability(serviceAddress)) {
+            val isAvailable = checkServerAvailability(serviceAddress)
+
+            ensureActive()
+
+            if (isAvailable) {
                 // Store server address
                 saveLastServiceAddress(serviceAddress)
+
+                ensureActive()
 
                 _remoteServiceState.update {
                     it.copy(

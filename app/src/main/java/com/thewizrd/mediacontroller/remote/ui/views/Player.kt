@@ -10,7 +10,6 @@ import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.Image
-import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
@@ -62,6 +61,7 @@ import androidx.compose.material3.rememberSliderState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.State
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
@@ -71,6 +71,7 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
@@ -533,10 +534,11 @@ private fun PlayerSlider(
         val isPressed by interactionSource.collectIsPressedAsState()
         val isDragged by interactionSource.collectIsDraggedAsState()
 
-        val sliderState = remember(duration) {
+        val maxDuration = duration.coerceAtLeast(0f)
+        val sliderState = remember(maxDuration) {
             SliderState(
-                value = progress,
-                trackRange = 0f..duration.coerceAtLeast(0f)
+                value = progress.coerceIn(0f, maxDuration),
+                trackRange = 0f..maxDuration
             )
         }
         val isScrubbing = isPressed || isDragged
@@ -905,38 +907,48 @@ private fun PreviewPlayerContent() {
 }
 
 @Composable
-private fun rememberShimmerBrush(): Brush {
+private fun rememberShimmerProgress(): State<Float> {
     val transition = rememberInfiniteTransition(label = "ShimmerTransition")
-    val translateAnim by transition.animateFloat(
+    return transition.animateFloat(
         initialValue = 0f,
-        targetValue = 1200f,
+        targetValue = 1f,
         animationSpec = infiniteRepeatable(
             animation = tween(durationMillis = 1200, easing = LinearEasing),
             repeatMode = RepeatMode.Restart
         ),
-        label = "ShimmerTranslate"
-    )
-
-    val baseColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
-    val highlightColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.20f)
-
-    return Brush.linearGradient(
-        colors = listOf(baseColor, highlightColor, baseColor),
-        start = Offset(translateAnim - 400f, translateAnim - 400f),
-        end = Offset(translateAnim, translateAnim)
+        label = "ShimmerProgress"
     )
 }
 
 @Composable
 private fun ShimmerPlaceholder(
-    brush: Brush,
+    shimmerProgress: () -> Float,
     modifier: Modifier = Modifier,
     shape: Shape = RoundedCornerShape(8.dp)
 ) {
+    val baseColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.08f)
+    val highlightColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.20f)
+    val shimmerColors = remember(baseColor, highlightColor) {
+        listOf(baseColor, highlightColor, baseColor)
+    }
+
     Box(
         modifier = modifier
             .clip(shape)
-            .background(brush)
+            .drawBehind {
+                val progress = shimmerProgress()
+                val bandWidth = maxOf(size.width, size.height).coerceAtLeast(1f) * 0.6f
+                val endX = progress * (size.width + bandWidth)
+                val endY = progress * (size.height + bandWidth)
+
+                drawRect(
+                    brush = Brush.linearGradient(
+                        colors = shimmerColors,
+                        start = Offset(endX - bandWidth, endY - bandWidth),
+                        end = Offset(endX, endY)
+                    )
+                )
+            }
     )
 }
 
@@ -956,7 +968,10 @@ private fun PlayerLoadingContent(
     val configuration = LocalConfiguration.current
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE &&
             configuration.smallestScreenWidthDp < 600
-    val shimmerBrush = rememberShimmerBrush()
+    val shimmerProgressState = rememberShimmerProgress()
+    val shimmerProgress = remember(shimmerProgressState) {
+        { shimmerProgressState.value }
+    }
 
     Column(
         modifier = modifier
@@ -987,7 +1002,7 @@ private fun PlayerLoadingContent(
                     verticalArrangement = Arrangement.Center
                 ) {
                     ShimmerPlaceholder(
-                        brush = shimmerBrush,
+                        shimmerProgress = shimmerProgress,
                         shape = MaterialTheme.shapes.medium,
                         modifier = Modifier
                             .weight(1f, fill = false)
@@ -996,7 +1011,7 @@ private fun PlayerLoadingContent(
                             .aspectRatio(1f)
                     )
                     Spacer(modifier = Modifier.height(16.dp))
-                    PlayerMetadataPlaceholder(brush = shimmerBrush)
+                    PlayerMetadataPlaceholder(shimmerProgress = shimmerProgress)
                     Spacer(modifier = Modifier.height(8.dp))
                 }
                 Spacer(modifier = Modifier.width(24.dp))
@@ -1008,7 +1023,7 @@ private fun PlayerLoadingContent(
                     verticalArrangement = Arrangement.Center
                 ) {
                     PlayerControlsPlaceholder(
-                        brush = shimmerBrush,
+                        shimmerProgress = shimmerProgress,
                         isLandscape = true
                     )
                 }
@@ -1022,7 +1037,7 @@ private fun PlayerLoadingContent(
             ) {
                 Spacer(modifier = Modifier.weight(1f))
                 ShimmerPlaceholder(
-                    brush = shimmerBrush,
+                    shimmerProgress = shimmerProgress,
                     shape = MaterialTheme.shapes.medium,
                     modifier = Modifier
                         .weight(10f)
@@ -1030,14 +1045,14 @@ private fun PlayerLoadingContent(
                         .aspectRatio(1f)
                 )
                 Spacer(modifier = Modifier.height(32.dp))
-                PlayerMetadataPlaceholder(brush = shimmerBrush)
+                PlayerMetadataPlaceholder(shimmerProgress = shimmerProgress)
                 Spacer(modifier = Modifier.height(32.dp))
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier.weight(10f)
                 ) {
                     PlayerControlsPlaceholder(
-                        brush = shimmerBrush,
+                        shimmerProgress = shimmerProgress,
                         isLandscape = false
                     )
                 }
@@ -1049,7 +1064,7 @@ private fun PlayerLoadingContent(
 
 @Composable
 private fun PlayerMetadataPlaceholder(
-    brush: Brush
+    shimmerProgress: () -> Float
 ) {
     Column(
         modifier = Modifier.heightIn(min = 24.dp),
@@ -1057,21 +1072,21 @@ private fun PlayerMetadataPlaceholder(
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         ShimmerPlaceholder(
-            brush = brush,
+            shimmerProgress = shimmerProgress,
             shape = CircleShape,
             modifier = Modifier
                 .width(200.dp)
                 .height(24.dp)
         )
         ShimmerPlaceholder(
-            brush = brush,
+            shimmerProgress = shimmerProgress,
             shape = CircleShape,
             modifier = Modifier
                 .width(140.dp)
                 .height(16.dp)
         )
         ShimmerPlaceholder(
-            brush = brush,
+            shimmerProgress = shimmerProgress,
             shape = CircleShape,
             modifier = Modifier
                 .width(110.dp)
@@ -1082,14 +1097,14 @@ private fun PlayerMetadataPlaceholder(
 
 @Composable
 private fun PlayerControlsPlaceholder(
-    brush: Brush,
+    shimmerProgress: () -> Float,
     isLandscape: Boolean
 ) {
     // Slider placeholder
     Column(modifier = Modifier.fillMaxWidth()) {
         Row(modifier = Modifier.fillMaxWidth()) {
             ShimmerPlaceholder(
-                brush = brush,
+                shimmerProgress = shimmerProgress,
                 shape = CircleShape,
                 modifier = Modifier
                     .width(36.dp)
@@ -1097,7 +1112,7 @@ private fun PlayerControlsPlaceholder(
             )
             Spacer(Modifier.weight(1f, fill = true))
             ShimmerPlaceholder(
-                brush = brush,
+                shimmerProgress = shimmerProgress,
                 shape = CircleShape,
                 modifier = Modifier
                     .width(36.dp)
@@ -1106,7 +1121,7 @@ private fun PlayerControlsPlaceholder(
         }
         Spacer(modifier = Modifier.height(16.dp))
         ShimmerPlaceholder(
-            brush = brush,
+            shimmerProgress = shimmerProgress,
             shape = CircleShape,
             modifier = Modifier
                 .fillMaxWidth()
@@ -1123,13 +1138,33 @@ private fun PlayerControlsPlaceholder(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.SpaceEvenly
     ) {
-        ShimmerPlaceholder(brush = brush, shape = CircleShape, modifier = Modifier.size(32.dp))
+        ShimmerPlaceholder(
+            shimmerProgress = shimmerProgress,
+            shape = CircleShape,
+            modifier = Modifier.size(32.dp)
+        )
         Spacer(modifier = Modifier.width(4.dp))
-        ShimmerPlaceholder(brush = brush, shape = CircleShape, modifier = Modifier.size(48.dp))
-        ShimmerPlaceholder(brush = brush, shape = CircleShape, modifier = Modifier.size(72.dp))
-        ShimmerPlaceholder(brush = brush, shape = CircleShape, modifier = Modifier.size(48.dp))
+        ShimmerPlaceholder(
+            shimmerProgress = shimmerProgress,
+            shape = CircleShape,
+            modifier = Modifier.size(48.dp)
+        )
+        ShimmerPlaceholder(
+            shimmerProgress = shimmerProgress,
+            shape = CircleShape,
+            modifier = Modifier.size(72.dp)
+        )
+        ShimmerPlaceholder(
+            shimmerProgress = shimmerProgress,
+            shape = CircleShape,
+            modifier = Modifier.size(48.dp)
+        )
         Spacer(modifier = Modifier.width(4.dp))
-        ShimmerPlaceholder(brush = brush, shape = CircleShape, modifier = Modifier.size(32.dp))
+        ShimmerPlaceholder(
+            shimmerProgress = shimmerProgress,
+            shape = CircleShape,
+            modifier = Modifier.size(32.dp)
+        )
     }
 
     // Volume placeholder
@@ -1141,16 +1176,20 @@ private fun PlayerControlsPlaceholder(
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
     ) {
-        ShimmerPlaceholder(brush = brush, shape = CircleShape, modifier = Modifier.size(32.dp))
         ShimmerPlaceholder(
-            brush = brush,
+            shimmerProgress = shimmerProgress,
+            shape = CircleShape,
+            modifier = Modifier.size(32.dp)
+        )
+        ShimmerPlaceholder(
+            shimmerProgress = shimmerProgress,
             shape = CircleShape,
             modifier = Modifier
                 .weight(1f, fill = true)
                 .height(8.dp)
         )
         ShimmerPlaceholder(
-            brush = brush,
+            shimmerProgress = shimmerProgress,
             shape = CircleShape,
             modifier = Modifier
                 .width(32.dp)

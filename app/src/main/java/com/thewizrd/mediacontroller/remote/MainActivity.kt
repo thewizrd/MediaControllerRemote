@@ -11,10 +11,12 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
 import androidx.lifecycle.HasDefaultViewModelProviderFactory
+import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.thewizrd.mediacontroller.remote.services.background.AMControllerService
 import com.thewizrd.mediacontroller.remote.services.isServiceRunning
 import com.thewizrd.mediacontroller.remote.ui.theme.MediaControllerRemoteTheme
@@ -69,9 +71,11 @@ class MainActivity : ComponentActivity() {
         }
 
         lifecycleScope.launch {
-            mDnsDiscoveryViewModel.remoteServiceState.collectLatest {
-                if (it.discoveryState == DiscoveryState.DISCOVERED && it.serviceInfo != null) {
-                    AMControllerService.startService(applicationContext, it.serviceInfo)
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                mDnsDiscoveryViewModel.remoteServiceState.collectLatest {
+                    if (it.discoveryState == DiscoveryState.DISCOVERED && it.serviceInfo != null) {
+                        AMControllerService.startService(applicationContext, it.serviceInfo)
+                    }
                 }
             }
         }

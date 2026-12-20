@@ -43,6 +43,7 @@ abstract class BaseDiscoveryViewModel(private val app: Application) : AndroidVie
 
     private var initJob: Job? = null
     private var connectJob: Job? = null
+    private val timerLock = Any()
     private var discoveryTimer: Job? = null
     protected open var DISCOVERY_TIMEOUT: Long = 30000
 
@@ -59,8 +60,14 @@ abstract class BaseDiscoveryViewModel(private val app: Application) : AndroidVie
 
     val errorMessagesFlow: SharedFlow<ErrorMessage> = _errorMessagesFlow
 
-    private val lastServiceAddressFlow = app.applicationContext.dataStore.data.map {
-        it[PREFKEY_LASTSERVICEADDRESS]
+    private val lastServiceAddressFlow by lazy {
+        app.applicationContext.dataStore.data.map {
+            it[PREFKEY_LASTSERVICEADDRESS]
+        }
+    }
+
+    protected open suspend fun getLastServiceAddress(): String? {
+        return lastServiceAddressFlow.firstOrNull()
     }
 
     abstract fun initializeDiscovery()
@@ -88,7 +95,7 @@ abstract class BaseDiscoveryViewModel(private val app: Application) : AndroidVie
             }
 
             // Check if last server is available
-            val lastServerAddress = lastServiceAddressFlow.firstOrNull()
+            val lastServerAddress = getLastServiceAddress()
             val isAvailable =
                 !lastServerAddress.isNullOrBlank() && checkServerAvailability(lastServerAddress)
 
@@ -139,21 +146,25 @@ abstract class BaseDiscoveryViewModel(private val app: Application) : AndroidVie
     }
 
     protected fun startDiscoveryTimer() {
-        discoveryTimer?.cancel()
-        discoveryTimer = viewModelScope.launch {
-            supervisorScope {
-                delay(DISCOVERY_TIMEOUT)
+        synchronized(timerLock) {
+            discoveryTimer?.cancel()
+            discoveryTimer = viewModelScope.launch {
+                supervisorScope {
+                    delay(DISCOVERY_TIMEOUT)
 
-                if (isActive) {
-                    stopDiscovery()
+                    if (isActive) {
+                        stopDiscovery()
+                    }
                 }
             }
         }
     }
 
     protected fun stopDiscoveryTimer() {
-        discoveryTimer?.cancel()
-        discoveryTimer = null
+        synchronized(timerLock) {
+            discoveryTimer?.cancel()
+            discoveryTimer = null
+        }
     }
 
     protected fun resetServiceState() {
@@ -165,11 +176,9 @@ abstract class BaseDiscoveryViewModel(private val app: Application) : AndroidVie
         }
     }
 
-    protected fun saveLastServiceAddress(serviceAddress: String) {
-        viewModelScope.launch {
-            app.dataStore.edit { prefs ->
-                prefs[PREFKEY_LASTSERVICEADDRESS] = serviceAddress
-            }
+    protected open suspend fun saveLastServiceAddress(serviceAddress: String) {
+        app.dataStore.edit { prefs ->
+            prefs[PREFKEY_LASTSERVICEADDRESS] = serviceAddress
         }
     }
 
@@ -195,6 +204,8 @@ abstract class BaseDiscoveryViewModel(private val app: Application) : AndroidVie
             if (isAvailable) {
                 // Store server address
                 saveLastServiceAddress(serviceAddress)
+
+                ensureActive()
 
                 _remoteServiceState.update {
                     it.copy(

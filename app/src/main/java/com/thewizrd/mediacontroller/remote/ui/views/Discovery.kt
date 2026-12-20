@@ -125,6 +125,12 @@ fun DiscoveryView(
 ) {
     var showManualConnectDialog by remember { mutableStateOf(false) }
 
+    LaunchedEffect(discoveryState) {
+        if (discoveryState == DiscoveryState.DISCOVERED) {
+            showManualConnectDialog = false
+        }
+    }
+
     Box(
         modifier = modifier.fillMaxWidth(),
         contentAlignment = Alignment.Center
@@ -220,14 +226,9 @@ fun DiscoveryView(
             confirmButton = {
                 TextButton(
                     onClick = {
-                        val address = text.trim()
-                        val uri = if (!address.startsWith("http")) {
-                            "http://$address".toUri()
-                        } else {
-                            address.toUri()
-                        }
+                        val uri = normalizeManualServiceAddress(text).toUri()
 
-                        if (uri.scheme != null && uri.host != null && uri.port != -1) {
+                        if (isValidServiceUriComponents(uri.scheme, uri.host, uri.port)) {
                             onRequestConnect(uri)
                         } else {
                             onError(ErrorMessage.String("Invalid service address"))
@@ -241,6 +242,25 @@ fun DiscoveryView(
             },
         )
     }
+}
+
+internal fun normalizeManualServiceAddress(input: String): String {
+    val address = input.trim()
+    return if (!address.contains("://")) {
+        "http://$address"
+    } else {
+        address
+    }
+}
+
+internal fun isValidServiceUriComponents(
+    scheme: String?,
+    host: String?,
+    port: Int
+): Boolean {
+    val hasValidScheme = scheme.equals("http", ignoreCase = true) ||
+            scheme.equals("https", ignoreCase = true)
+    return hasValidScheme && !host.isNullOrBlank() && port in 1..65535
 }
 
 @Preview(showBackground = true, widthDp = 360, heightDp = 480)

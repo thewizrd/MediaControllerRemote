@@ -2,6 +2,7 @@ package com.thewizrd.mediacontroller.remote.viewmodels
 
 import android.app.Application
 import android.content.ComponentName
+import android.util.Log
 import androidx.annotation.FloatRange
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
@@ -17,6 +18,7 @@ import com.thewizrd.mediacontroller.remote.model.PlayPauseStopButtonState
 import com.thewizrd.mediacontroller.remote.model.TrackData
 import com.thewizrd.mediacontroller.remote.model.VolumeState
 import com.thewizrd.mediacontroller.remote.services.background.AMControllerService
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.stateIn
@@ -25,7 +27,25 @@ import kotlinx.coroutines.guava.await
 import kotlinx.coroutines.launch
 import java.util.concurrent.TimeUnit
 
-class MediaControllerViewModel(private val ctx: Application) : AndroidViewModel(ctx) {
+class MediaControllerViewModel internal constructor(
+    private val ctx: Application,
+    private val controllerFactory: suspend (MediaController.Listener) -> MediaController,
+    autoInit: Boolean
+) : AndroidViewModel(ctx) {
+    constructor(ctx: Application) : this(
+        ctx = ctx,
+        controllerFactory = { listener ->
+            MediaController.Builder(
+                ctx,
+                SessionToken(ctx, ComponentName(ctx, AMControllerService::class.java))
+            )
+                .setListener(listener)
+                .buildAsync()
+                .await()
+        },
+        autoInit = true
+    )
+
     private var controller: MediaController? = null
 
     private val _playerState = MutableStateFlow(AMPlayerState())
@@ -44,26 +64,23 @@ class MediaControllerViewModel(private val ctx: Application) : AndroidViewModel(
     )
 
     init {
-        initController()
+        if (autoInit) {
+            initController()
+        }
     }
 
     fun initController() {
         viewModelScope.launch {
             if (controller == null) {
                 runCatching {
-                    MediaController.Builder(
-                        ctx,
-                        SessionToken(ctx, ComponentName(ctx, AMControllerService::class.java))
-                    )
-                        .setListener(object : MediaController.Listener {
-                            override fun onDisconnected(controller: MediaController) {
-                                super.onDisconnected(controller)
-                                _controllerState.update { ControllerState.DISCONNECTED }
-                            }
+                    val listener = object : MediaController.Listener {
+                        override fun onDisconnected(controller: MediaController) {
+                            super.onDisconnected(controller)
+                            _controllerState.update { ControllerState.DISCONNECTED }
+                        }
+                    }
 
-                        })
-                        .buildAsync()
-                        .await()
+                    controllerFactory(listener)
                         .also {
                             it.addListener(mediaControllerListener)
                             controller = it
@@ -73,6 +90,10 @@ class MediaControllerViewModel(private val ctx: Application) : AndroidViewModel(
                                 _controllerState.update { ControllerState.CONNECTED }
                             }
                         }
+                }.onFailure {
+                    if (it is CancellationException) throw it
+                    Log.e("MediaControllerVM", "Error connecting MediaController", it)
+                    _controllerState.update { ControllerState.DISCONNECTED }
                 }
             }
         }
@@ -83,48 +104,47 @@ class MediaControllerViewModel(private val ctx: Application) : AndroidViewModel(
     }
 
     private fun updatePlayerState() {
-        controller?.takeIf { it.mediaItemCount > 0 }?.let { controller ->
+        controller?.let { controller ->
             val mediaMetadata = controller.mediaMetadata
+            val hasTrack = controller.mediaItemCount > 0 && mediaMetadata != MediaMetadata.EMPTY
 
-            if (mediaMetadata == MediaMetadata.EMPTY) {
-                _playerState.update {
-                    it.copy(trackData = null, artwork = null)
-                }
-            } else {
-                _playerState.update {
-                    it.copy(
-                        trackData = TrackData(
+            _playerState.update {
+                it.copy(
+                    trackData = if (hasTrack) {
+                        TrackData(
                             duration = controller.duration.div(1000).toInt(),
                             name = mediaMetadata.title?.toString(),
                             artist = mediaMetadata.artist?.toString(),
                             album = mediaMetadata.albumTitle?.toString(),
                             progress = controller.contentPosition.div(1000).toInt(),
-                        ),
-                        artwork = Artwork(mediaMetadata.artworkData),
-                        isPlaying = controller.isPlaying,
-                        playPauseStopButtonState = when (controller.isPlaying) {
-                            true -> PlayPauseStopButtonState.PAUSE
-                            else -> PlayPauseStopButtonState.PLAY
-                        },
-                        skipBackEnabled = controller.isCommandAvailable(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM),
-                        skipForwardEnabled = controller.isCommandAvailable(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM),
-                        shuffleEnabled = controller.shuffleModeEnabled,
-                        seekEnabled = controller.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM),
-                        repeatMode = when (controller.repeatMode) {
-                            Player.REPEAT_MODE_ONE -> MediaPlaybackAutoRepeatMode.TRACK
-                            Player.REPEAT_MODE_ALL -> MediaPlaybackAutoRepeatMode.LIST
-                            else -> MediaPlaybackAutoRepeatMode.NONE
-                        },
-                        isRadio = controller.isCurrentMediaItemLive,
-                        volumeState = if (controller.isCommandAvailable(Player.COMMAND_GET_DEVICE_VOLUME)) {
-                            VolumeState(controller.deviceVolume / 100f, controller.isDeviceMuted)
-                        } else if (controller.isCommandAvailable(Player.COMMAND_GET_VOLUME)) {
-                            VolumeState(controller.volume, controller.volume == 0f)
-                        } else {
-                            null
-                        }
-                    )
-                }
+                        )
+                    } else {
+                        null
+                    },
+                    artwork = if (hasTrack) Artwork(mediaMetadata.artworkData) else null,
+                    isPlaying = controller.isPlaying,
+                    playPauseStopButtonState = when (controller.isPlaying) {
+                        true -> PlayPauseStopButtonState.PAUSE
+                        else -> PlayPauseStopButtonState.PLAY
+                    },
+                    skipBackEnabled = controller.isCommandAvailable(Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM),
+                    skipForwardEnabled = controller.isCommandAvailable(Player.COMMAND_SEEK_TO_NEXT_MEDIA_ITEM),
+                    shuffleEnabled = controller.shuffleModeEnabled,
+                    seekEnabled = controller.isCommandAvailable(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM),
+                    repeatMode = when (controller.repeatMode) {
+                        Player.REPEAT_MODE_ONE -> MediaPlaybackAutoRepeatMode.TRACK
+                        Player.REPEAT_MODE_ALL -> MediaPlaybackAutoRepeatMode.LIST
+                        else -> MediaPlaybackAutoRepeatMode.NONE
+                    },
+                    isRadio = controller.isCurrentMediaItemLive,
+                    volumeState = if (controller.isCommandAvailable(Player.COMMAND_GET_DEVICE_VOLUME)) {
+                        VolumeState(controller.deviceVolume / 100f, controller.isDeviceMuted)
+                    } else if (controller.isCommandAvailable(Player.COMMAND_GET_VOLUME)) {
+                        VolumeState(controller.volume, controller.volume == 0f)
+                    } else {
+                        null
+                    }
+                )
             }
         } ?: run {
             _playerState.update {
