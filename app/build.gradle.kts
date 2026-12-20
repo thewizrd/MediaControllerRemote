@@ -6,7 +6,14 @@ plugins {
 
 android {
     namespace = "com.thewizrd.mediacontroller.remote"
-    compileSdk = libs.versions.compileSdkVersion.get().toInt()
+    compileSdk {
+        val parts = libs.versions.compileSdkVersion.get().split('.')
+        version = release(parts[0].toInt()) {
+            parts.getOrNull(1)?.toIntOrNull()?.let {
+                minorApiLevel = it
+            }
+        }
+    }
 
     defaultConfig {
         applicationId = "com.thewizrd.mediacontroller.remote"

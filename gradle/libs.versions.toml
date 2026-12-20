@@ -1,10 +1,10 @@
 [versions]
 # @keep
-compileSdkVersion = "37"
+compileSdkVersion = "37.1"
 # @keep
-targetSdkVersion = "36"
+targetSdkVersion = "37"
 # @keep
-minSdkVersion = "23"
+minSdkVersion = "24"
 
 kspVersion = "2.3.6"
 kotlinVersion = "2.5.0"
