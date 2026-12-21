@@ -2,16 +2,23 @@ package com.thewizrd.mediacontroller.remote.ui.views
 
 import android.content.res.Configuration
 import android.graphics.Bitmap
+import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.Crossfade
 import androidx.compose.animation.core.LinearEasing
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.infiniteRepeatable
 import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
+import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
@@ -38,8 +45,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
-import androidx.compose.material.icons.rounded.PauseCircle
-import androidx.compose.material.icons.rounded.PlayCircleFilled
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Repeat
 import androidx.compose.material.icons.rounded.RepeatOn
 import androidx.compose.material.icons.rounded.RepeatOneOn
@@ -47,10 +55,13 @@ import androidx.compose.material.icons.rounded.Shuffle
 import androidx.compose.material.icons.rounded.ShuffleOn
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
-import androidx.compose.material.icons.rounded.StopCircle
-import androidx.compose.material3.Card
-import androidx.compose.material3.CardDefaults
-import androidx.compose.material3.LocalContentColor
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material3.FilledIconToggleButton
+import androidx.compose.material3.FilledTonalIconButton
+import androidx.compose.material3.FilledTonalIconToggleButton
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButtonDefaults
+import androidx.compose.material3.LinearWavyProgressIndicator
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Slider
 import androidx.compose.material3.SliderDefaults
@@ -78,34 +89,25 @@ import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.graphics.ColorFilter
 import androidx.compose.ui.graphics.ImageBitmap
 import androidx.compose.ui.graphics.Shape
 import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
-import androidx.compose.ui.graphics.toArgb
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
-import androidx.compose.ui.res.painterResource
-import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.role
-import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Devices
 import androidx.compose.ui.tooling.preview.Preview
-import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.util.fastCoerceIn
-import androidx.core.graphics.ColorUtils
 import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
-import com.thewizrd.mediacontroller.remote.R
 import com.thewizrd.mediacontroller.remote.model.AppleMusicControlButtons
 import com.thewizrd.mediacontroller.remote.model.MediaPlaybackAutoRepeatMode
 import com.thewizrd.mediacontroller.remote.model.PlayPauseStopButtonState
@@ -116,7 +118,6 @@ import com.thewizrd.mediacontroller.remote.ui.theme.MediaControllerRemoteTheme
 import com.thewizrd.mediacontroller.remote.ui.theme.MinContrastOfPrimaryVsSurface
 import com.thewizrd.mediacontroller.remote.ui.util.DynamicThemePrimaryColorsFromImage
 import com.thewizrd.mediacontroller.remote.ui.util.contrastAgainst
-import com.thewizrd.mediacontroller.remote.ui.util.isEnabled
 import com.thewizrd.mediacontroller.remote.ui.util.rememberDominantColorState
 import com.thewizrd.mediacontroller.remote.ui.util.verticalGradientScrim
 import com.thewizrd.mediacontroller.remote.viewmodels.AMPlayerState
@@ -145,6 +146,7 @@ fun PlayerScreen(
 
     Crossfade(
         targetState = controllerState == ControllerState.CONNECTED,
+        animationSpec = MaterialTheme.motionScheme.defaultEffectsSpec(),
         label = "PlayerLoadingCrossfade"
     ) { isConnected ->
         if (isConnected) {
@@ -284,12 +286,13 @@ fun PlayerContent(
             modifier = modifier
                 .fillMaxSize()
                 .verticalGradientScrim(
-                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.50f),
+                    color = MaterialTheme.colorScheme.primary.copy(alpha = 0.24f),
                     startYPercentage = 1f,
-                    endYPercentage = 0f
+                    endYPercentage = 0f,
+                    decay = 1.4f
                 )
                 .systemBarsPadding()
-                .padding(horizontal = 8.dp),
+                .padding(horizontal = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
             TopAppBar()
@@ -298,12 +301,12 @@ fun PlayerContent(
                 Row(
                     modifier = Modifier
                         .fillMaxSize()
-                        .padding(horizontal = 8.dp),
+                        .padding(horizontal = 8.dp, vertical = 4.dp),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
                     Column(
                         modifier = Modifier
-                            .weight(1f)
+                            .weight(0.95f)
                             .fillMaxHeight(),
                         horizontalAlignment = Alignment.CenterHorizontally,
                         verticalArrangement = Arrangement.Center
@@ -311,12 +314,16 @@ fun PlayerContent(
                         PlayerAlbumArt(
                             modifier = Modifier
                                 .weight(1f, fill = false)
-                                .padding(top = 8.dp),
-                            artworkBitmap = playerState.artwork?.bitmap
+                                .padding(top = 4.dp),
+                            artworkBitmap = playerState.artwork?.bitmap,
+                            isPlaying = playerState.isPlaying
                         )
-                        Spacer(modifier = Modifier.height(16.dp))
-                        PlayerMetadata(playerState = playerState)
-                        Spacer(modifier = Modifier.height(8.dp))
+                        Spacer(modifier = Modifier.height(12.dp))
+                        PlayerMetadata(
+                            playerState = playerState,
+                            isCompact = true
+                        )
+                        Spacer(modifier = Modifier.height(4.dp))
                     }
                     Spacer(modifier = Modifier.width(24.dp))
                     Column(
@@ -328,6 +335,7 @@ fun PlayerContent(
                     ) {
                         PlayerControls(
                             playerState = playerState,
+                            isLandscape = true,
                             commandHandler = commandHandler,
                             onVolumeChanged = onVolumeChanged,
                             onMuteChanged = onMuteChanged,
@@ -339,30 +347,36 @@ fun PlayerContent(
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
                     modifier = Modifier
+                        .widthIn(max = 560.dp)
                         .fillMaxSize()
                         .padding(horizontal = 8.dp)
                 ) {
-                    Spacer(modifier = Modifier.weight(1f))
+                    Spacer(modifier = Modifier.weight(0.8f))
                     PlayerAlbumArt(
-                        modifier = Modifier.weight(10f),
-                        artworkBitmap = playerState.artwork?.bitmap
+                        modifier = Modifier.weight(9.5f),
+                        artworkBitmap = playerState.artwork?.bitmap,
+                        isPlaying = playerState.isPlaying
                     )
-                    Spacer(modifier = Modifier.height(32.dp))
-                    PlayerMetadata(playerState = playerState)
-                    Spacer(modifier = Modifier.height(32.dp))
+                    Spacer(modifier = Modifier.height(28.dp))
+                    PlayerMetadata(
+                        playerState = playerState,
+                        isCompact = false
+                    )
+                    Spacer(modifier = Modifier.height(24.dp))
                     Column(
                         horizontalAlignment = Alignment.CenterHorizontally,
-                        modifier = Modifier.weight(10f)
+                        modifier = Modifier.weight(9.5f)
                     ) {
                         PlayerControls(
                             playerState = playerState,
+                            isLandscape = false,
                             commandHandler = commandHandler,
                             onVolumeChanged = onVolumeChanged,
                             onMuteChanged = onMuteChanged,
                             onPositionChanged = onPositionChanged
                         )
                     }
-                    Spacer(modifier = Modifier.weight(1f))
+                    Spacer(modifier = Modifier.weight(0.8f))
                 }
             }
         }
@@ -372,43 +386,14 @@ fun PlayerContent(
 @Composable
 private fun PlayerControls(
     playerState: AMPlayerState,
+    isLandscape: Boolean,
     commandHandler: (String) -> Unit = {},
     onVolumeChanged: (Float) -> Unit = {},
     onMuteChanged: (Boolean) -> Unit = {},
     onPositionChanged: (Float) -> Unit = {}
 ) {
     if (playerState.isRadio) {
-        Box(
-            contentAlignment = Alignment.Center
-        ) {
-            PlayerSlider()
-            Card(
-                colors = CardDefaults.elevatedCardColors(
-                    containerColor = Color(
-                        ColorUtils.blendARGB(
-                            MaterialTheme.colorScheme.primary.toArgb(),
-                            Color.Black.toArgb(),
-                            0.25f
-                        )
-                    ),
-                    contentColor = Color(
-                        ColorUtils.blendARGB(
-                            MaterialTheme.colorScheme.onPrimary.toArgb(),
-                            Color.Black.toArgb(),
-                            0.25f
-                        )
-                    )
-                )
-            ) {
-                Text(
-                    modifier = Modifier.padding(horizontal = 4.dp, vertical = 2.dp),
-                    text = "LIVE",
-                    textAlign = TextAlign.Center,
-                    style = MaterialTheme.typography.labelSmall,
-                    color = LocalContentColor.current
-                )
-            }
-        }
+        PlayerLiveIndicator(isPlaying = playerState.isPlaying)
     } else {
         PlayerSlider(
             isSeekEnabled = playerState.seekEnabled,
@@ -417,22 +402,73 @@ private fun PlayerControls(
             onPositionChanged = onPositionChanged
         )
     }
+
+    Spacer(modifier = Modifier.height(if (isLandscape) 12.dp else 16.dp))
+
     PlayerButtons(
-        modifier = Modifier.padding(vertical = 8.dp),
         playerState = playerState,
+        isCompact = isLandscape,
         commandHandler = commandHandler
     )
+
     if (playerState.volumeState != null) {
-        val configuration = LocalConfiguration.current
-        val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE &&
-                configuration.smallestScreenWidthDp < 600
-        Spacer(modifier = Modifier.height(if (isLandscape) 8.dp else 24.dp))
+        Spacer(modifier = Modifier.height(if (isLandscape) 16.dp else 28.dp))
         PlayerVolume(
             volume = playerState.volumeState.volume,
             isMuted = playerState.volumeState.isMuted,
+            isLandscape = isLandscape,
             onVolumeChanged = onVolumeChanged,
             onMuteChanged = onMuteChanged
         )
+    }
+}
+
+@Composable
+private fun PlayerLiveIndicator(
+    isPlaying: Boolean
+) {
+    val waveAmplitude by animateFloatAsState(
+        targetValue = if (isPlaying) 1f else 0f,
+        animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
+        label = "LiveWaveAmplitude"
+    )
+
+    Column(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        LinearWavyProgressIndicator(
+            progress = { 1f },
+            modifier = Modifier.fillMaxWidth(),
+            color = MaterialTheme.colorScheme.primary,
+            trackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+            stopSize = 0.dp,
+            amplitude = { waveAmplitude }
+        )
+
+        Surface(
+            shape = CircleShape,
+            color = MaterialTheme.colorScheme.primaryContainer,
+            contentColor = MaterialTheme.colorScheme.onPrimaryContainer
+        ) {
+            Row(
+                modifier = Modifier.padding(horizontal = 12.dp, vertical = 4.dp),
+                verticalAlignment = Alignment.CenterVertically,
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(6.dp)
+                        .clip(CircleShape)
+                        .background(MaterialTheme.colorScheme.onPrimaryContainer)
+                )
+                Text(
+                    text = "LIVE",
+                    style = MaterialTheme.typography.labelSmallEmphasized
+                )
+            }
+        }
     }
 }
 
@@ -445,10 +481,9 @@ private fun TopAppBar() {
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = if (isLandscape) 8.dp else 64.dp),
+            .heightIn(min = if (isLandscape) 4.dp else 24.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        // Empty for now
         Spacer(Modifier.weight(1f))
     }
 }
@@ -456,38 +491,70 @@ private fun TopAppBar() {
 @Composable
 fun PlayerAlbumArt(
     modifier: Modifier = Modifier,
-    artworkBitmap: Bitmap? = null
+    artworkBitmap: Bitmap? = null,
+    isPlaying: Boolean = false
 ) {
-    if (artworkBitmap != null) {
-        Image(
-            bitmap = artworkBitmap.asImageBitmap(),
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = modifier
-                .sizeIn(maxWidth = 500.dp, maxHeight = 500.dp)
-                .aspectRatio(1f)
-                .clip(MaterialTheme.shapes.medium)
-        )
-    } else {
-        Image(
-            painter = painterResource(id = R.drawable.no_artwork),
-            contentDescription = null,
-            contentScale = ContentScale.Crop,
-            modifier = modifier
-                .sizeIn(maxWidth = 500.dp, maxHeight = 500.dp)
-                .aspectRatio(1f)
-                .clip(MaterialTheme.shapes.medium)
-        )
+    val scale by animateFloatAsState(
+        targetValue = if (isPlaying) 1f else 0.94f,
+        animationSpec = MaterialTheme.motionScheme.defaultSpatialSpec(),
+        label = "AlbumArtScale"
+    )
+
+    Surface(
+        modifier = modifier
+            .sizeIn(maxWidth = 460.dp, maxHeight = 460.dp)
+            .aspectRatio(1f)
+            .graphicsLayer {
+                scaleX = scale
+                scaleY = scale
+            },
+        shape = MaterialTheme.shapes.extraLarge,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh,
+        tonalElevation = 6.dp,
+        shadowElevation = 12.dp
+    ) {
+        if (artworkBitmap != null) {
+            Image(
+                bitmap = artworkBitmap.asImageBitmap(),
+                contentDescription = null,
+                contentScale = ContentScale.Crop,
+                modifier = Modifier.fillMaxSize()
+            )
+        } else {
+            val primaryTint = MaterialTheme.colorScheme.primary.copy(alpha = 0.14f)
+            Box(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .background(
+                        Brush.radialGradient(
+                            colors = listOf(primaryTint, Color.Transparent)
+                        )
+                    ),
+                contentAlignment = Alignment.Center
+            ) {
+                Icon(
+                    imageVector = Icons.Rounded.MusicNote,
+                    contentDescription = null,
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.55f),
+                    modifier = Modifier.fillMaxSize(fraction = 0.36f)
+                )
+            }
+        }
     }
 }
 
 @Composable
 private fun PlayerMetadata(
-    playerState: AMPlayerState
+    playerState: AMPlayerState,
+    isCompact: Boolean = false
 ) {
     Column(
-        modifier = Modifier.heightIn(min = 24.dp),
-        horizontalAlignment = Alignment.CenterHorizontally
+        modifier = Modifier
+            .fillMaxWidth()
+            .heightIn(min = 24.dp)
+            .padding(horizontal = 8.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.spacedBy(if (isCompact) 2.dp else 4.dp)
     ) {
         val trackData = playerState.trackData
 
@@ -495,8 +562,12 @@ private fun PlayerMetadata(
             if (trackData.name != null) {
                 Text(
                     text = trackData.name,
-                    style = MaterialTheme.typography.headlineSmall,
-                    fontWeight = FontWeight.SemiBold,
+                    style = if (isCompact) {
+                        MaterialTheme.typography.titleLargeEmphasized
+                    } else {
+                        MaterialTheme.typography.headlineSmallEmphasized
+                    },
+                    color = MaterialTheme.colorScheme.onSurface,
                     maxLines = 1,
                     modifier = Modifier.basicMarquee()
                 )
@@ -504,20 +575,31 @@ private fun PlayerMetadata(
             if (trackData.artist != null) {
                 Text(
                     text = trackData.artist,
-                    style = MaterialTheme.typography.bodyMedium,
+                    style = if (isCompact) {
+                        MaterialTheme.typography.bodyLarge
+                    } else {
+                        MaterialTheme.typography.titleMedium
+                    },
+                    color = MaterialTheme.colorScheme.onSurfaceVariant,
                     maxLines = 1,
-                    fontWeight = FontWeight.Normal
+                    modifier = Modifier.basicMarquee()
                 )
             }
             if (trackData.album != null) {
                 Text(
                     text = trackData.album,
                     style = MaterialTheme.typography.bodyMedium,
+                    color = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.72f),
                     maxLines = 1,
-                    modifier = Modifier.basicMarquee(),
-                    fontWeight = FontWeight.Normal
+                    modifier = Modifier.basicMarquee()
                 )
             }
+        } else {
+            Text(
+                text = "Not Playing",
+                style = MaterialTheme.typography.titleMedium,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
     }
 }
@@ -544,26 +626,6 @@ private fun PlayerSlider(
         val isScrubbing = isPressed || isDragged
         var delayUpdate by remember { mutableStateOf(false) }
 
-        Row(modifier = Modifier.fillMaxWidth()) {
-            val progressStr = remember(sliderState.value) {
-                sliderState.value.formatDurationString()
-            }
-            val durationStr = remember(duration) {
-                duration.formatDurationString()
-            }
-            Text(
-                text = progressStr,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-            Spacer(Modifier.weight(1f, fill = true))
-            Text(
-                text = durationStr,
-                style = MaterialTheme.typography.bodyMedium,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
-        }
-
         Slider(
             state = sliderState,
             onValueChange = {
@@ -575,23 +637,44 @@ private fun PlayerSlider(
                 onPositionChanged(sliderState.value)
             },
             colors = SliderDefaults.colors(
-                activeTrackColor = Color(
-                    ColorUtils.blendARGB(
-                        MaterialTheme.colorScheme.primary.toArgb(),
-                        Color.Black.toArgb(),
-                        0.25f
-                    )
-                ),
-                activeTickColor = Color(
-                    ColorUtils.blendARGB(
-                        MaterialTheme.colorScheme.primary.toArgb(),
-                        Color.White.toArgb(),
-                        0.25f
-                    )
+                thumbColor = MaterialTheme.colorScheme.primary,
+                activeTrackColor = MaterialTheme.colorScheme.primary,
+                inactiveTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest,
+                disabledThumbColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
+                disabledActiveTrackColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f),
+                disabledInactiveTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest.copy(
+                    alpha = 0.5f
                 )
             ),
             interactionSource = interactionSource
         )
+
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp)
+        ) {
+            val progressStr = remember(sliderState.value) {
+                sliderState.value.formatDurationString()
+            }
+            val durationStr = remember(duration) {
+                duration.formatDurationString()
+            }
+            val timestampStyle = MaterialTheme.typography.labelMediumEmphasized.copy(
+                fontFeatureSettings = "tnum"
+            )
+            Text(
+                text = progressStr,
+                style = timestampStyle,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+            Spacer(Modifier.weight(1f, fill = true))
+            Text(
+                text = durationStr,
+                style = timestampStyle,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
 
         LaunchedEffect(isScrubbing) {
             if (!isScrubbing) {
@@ -616,199 +699,290 @@ private fun PlayerSlider(
 private fun PlayerButtons(
     modifier: Modifier = Modifier,
     playerState: AMPlayerState,
-    commandHandler: (String) -> Unit = {},
-    playerButtonSize: Dp = 72.dp,
-    sideButtonSize: Dp = 48.dp,
-    extraButtonSize: Dp = 32.dp,
+    isCompact: Boolean = false,
+    commandHandler: (String) -> Unit = {}
 ) {
+    val toggleButtonSize = if (isCompact) 44.dp else 48.dp
+    val skipButtonSize = if (isCompact) 52.dp else 56.dp
+    val heroWidth = if (isCompact) 76.dp else 88.dp
+    val heroHeight = if (isCompact) 64.dp else 72.dp
+    val spacing = if (isCompact) 10.dp else 14.dp
+
+    val toggleColors = IconButtonDefaults.filledTonalIconToggleButtonColors(
+        containerColor = Color.Transparent,
+        contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+        checkedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+        checkedContentColor = MaterialTheme.colorScheme.onSecondaryContainer
+    )
+
+    val skipColors = IconButtonDefaults.filledTonalIconButtonColors(
+        containerColor = MaterialTheme.colorScheme.surfaceContainerHighest.copy(alpha = 0.85f),
+        contentColor = MaterialTheme.colorScheme.onSurface,
+        disabledContainerColor = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.45f),
+        disabledContentColor = MaterialTheme.colorScheme.onSurface.copy(alpha = 0.38f)
+    )
+
+    val playColors = IconButtonDefaults.filledIconToggleButtonColors(
+        containerColor = MaterialTheme.colorScheme.primary,
+        contentColor = MaterialTheme.colorScheme.onPrimary,
+        checkedContainerColor = MaterialTheme.colorScheme.primary,
+        checkedContentColor = MaterialTheme.colorScheme.onPrimary
+    )
+
+    val toggleShapes = IconButtonDefaults.toggleableShapes(
+        shape = IconButtonDefaults.smallRoundShape,
+        pressedShape = IconButtonDefaults.smallPressedShape,
+        checkedShape = IconButtonDefaults.smallSelectedRoundShape
+    )
+
+    val skipShapes = IconButtonDefaults.shapes(
+        shape = IconButtonDefaults.mediumRoundShape,
+        pressedShape = IconButtonDefaults.mediumPressedShape
+    )
+
+    val playShapes = IconButtonDefaults.toggleableShapes(
+        shape = IconButtonDefaults.extraLargeRoundShape,
+        pressedShape = IconButtonDefaults.extraLargePressedShape,
+        checkedShape = IconButtonDefaults.extraLargeSelectedRoundShape
+    )
+
     Row(
         modifier = modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceEvenly
+        horizontalArrangement = Arrangement.spacedBy(spacing, Alignment.CenterHorizontally)
     ) {
-        val sideButtonsModifier = Modifier
-            .size(sideButtonSize)
-            .clip(MaterialTheme.shapes.medium)
-            .semantics { role = Role.Button }
-        val extraButtonsModifier = Modifier
-            .size(extraButtonSize)
-            .clip(RoundedCornerShape(4.dp))
-            .semantics { role = Role.Button }
-
-        Image(
-            imageVector = if (playerState.shuffleEnabled) {
-                Icons.Rounded.ShuffleOn
-            } else {
-                Icons.Rounded.Shuffle
-            },
-            contentDescription = if (playerState.shuffleEnabled) {
-                "Shuffle On"
-            } else {
-                "Shuffle Off"
-            },
-            contentScale = ContentScale.Fit,
-            colorFilter = ColorFilter.tint(LocalContentColor.current),
-            modifier = extraButtonsModifier.clickable {
+        FilledTonalIconToggleButton(
+            checked = playerState.shuffleEnabled,
+            onCheckedChange = {
                 commandHandler.invoke(AppleMusicControlButtons.SHUFFLE)
-            }
-        )
-        Spacer(modifier = Modifier.width(4.dp))
-        Image(
-            imageVector = Icons.Rounded.SkipPrevious,
-            contentDescription = "Skip Back",
-            contentScale = ContentScale.Fit,
-            colorFilter = ColorFilter.tint(LocalContentColor.current.isEnabled(playerState.skipBackEnabled)),
-            modifier = sideButtonsModifier.clickable {
+            },
+            shapes = toggleShapes,
+            colors = toggleColors,
+            modifier = Modifier.size(toggleButtonSize)
+        ) {
+            Icon(
+                imageVector = if (playerState.shuffleEnabled) {
+                    Icons.Rounded.ShuffleOn
+                } else {
+                    Icons.Rounded.Shuffle
+                },
+                contentDescription = if (playerState.shuffleEnabled) {
+                    "Shuffle On"
+                } else {
+                    "Shuffle Off"
+                },
+                modifier = Modifier.size(22.dp)
+            )
+        }
+
+        FilledTonalIconButton(
+            onClick = {
                 commandHandler.invoke(AppleMusicControlButtons.SKIPBACK)
-            }
-        )
-        Image(
-            imageVector = when (playerState.playPauseStopButtonState) {
-                PlayPauseStopButtonState.STOP -> Icons.Rounded.StopCircle
-                PlayPauseStopButtonState.PAUSE -> Icons.Rounded.PauseCircle
-                PlayPauseStopButtonState.PLAY -> Icons.Rounded.PlayCircleFilled
-                else -> Icons.Rounded.PlayCircleFilled
             },
-            contentDescription = when (playerState.playPauseStopButtonState) {
-                PlayPauseStopButtonState.STOP -> "Stop"
-                PlayPauseStopButtonState.PAUSE -> "Pause"
-                PlayPauseStopButtonState.PLAY -> "Play"
-                else -> "Play"
+            shapes = skipShapes,
+            enabled = playerState.skipBackEnabled,
+            colors = skipColors,
+            modifier = Modifier.size(skipButtonSize)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.SkipPrevious,
+                contentDescription = "Skip Back",
+                modifier = Modifier.size(28.dp)
+            )
+        }
+
+        val motionScheme = MaterialTheme.motionScheme
+        FilledIconToggleButton(
+            checked = playerState.isPlaying,
+            onCheckedChange = {
+                commandHandler.invoke(AppleMusicControlButtons.PLAYPAUSESTOP)
             },
-            contentScale = ContentScale.Fit,
-            colorFilter = ColorFilter.tint(LocalContentColor.current),
-            modifier = Modifier
-                .size(playerButtonSize)
-                .clip(RoundedCornerShape(playerButtonSize))
-                .semantics { role = Role.Button }
-                .clickable {
-                    commandHandler.invoke(AppleMusicControlButtons.PLAYPAUSESTOP)
+            shapes = playShapes,
+            colors = playColors,
+            modifier = Modifier.size(width = heroWidth, height = heroHeight)
+        ) {
+            AnimatedContent(
+                targetState = playerState.playPauseStopButtonState,
+                transitionSpec = {
+                    (fadeIn(motionScheme.fastEffectsSpec()) +
+                            scaleIn(
+                                initialScale = 0.8f,
+                                animationSpec = motionScheme.fastSpatialSpec()
+                            )) togetherWith
+                            (fadeOut(motionScheme.fastEffectsSpec()) +
+                                    scaleOut(
+                                        targetScale = 0.8f,
+                                        animationSpec = motionScheme.fastSpatialSpec()
+                                    ))
+                },
+                label = "PlayPauseIcon"
+            ) { buttonState ->
+                val icon = when (buttonState) {
+                    PlayPauseStopButtonState.STOP -> Icons.Rounded.Stop
+                    PlayPauseStopButtonState.PAUSE -> Icons.Rounded.Pause
+                    else -> Icons.Rounded.PlayArrow
                 }
-        )
-        Image(
-            imageVector = Icons.Rounded.SkipNext,
-            contentDescription = "Skip Forward",
-            contentScale = ContentScale.Fit,
-            colorFilter = ColorFilter.tint(LocalContentColor.current.isEnabled(playerState.skipForwardEnabled)),
-            modifier = sideButtonsModifier.clickable {
+                val description = when (buttonState) {
+                    PlayPauseStopButtonState.STOP -> "Stop"
+                    PlayPauseStopButtonState.PAUSE -> "Pause"
+                    else -> "Play"
+                }
+                Icon(
+                    imageVector = icon,
+                    contentDescription = description,
+                    modifier = Modifier.size(if (isCompact) 32.dp else 36.dp)
+                )
+            }
+        }
+
+        FilledTonalIconButton(
+            onClick = {
                 commandHandler.invoke(AppleMusicControlButtons.SKIPFORWARD)
-            }
-        )
-        Spacer(modifier = Modifier.width(4.dp))
-        Image(
-            imageVector = when (playerState.repeatMode) {
-                MediaPlaybackAutoRepeatMode.TRACK -> Icons.Rounded.RepeatOneOn
-                MediaPlaybackAutoRepeatMode.LIST -> Icons.Rounded.RepeatOn
-                else -> Icons.Rounded.Repeat
             },
-            contentDescription = when (playerState.repeatMode) {
-                MediaPlaybackAutoRepeatMode.TRACK -> "Repeat Track"
-                MediaPlaybackAutoRepeatMode.LIST -> "Repeat On"
-                else -> "Repeat Off"
-            },
-            contentScale = ContentScale.Fit,
-            colorFilter = ColorFilter.tint(LocalContentColor.current),
-            modifier = extraButtonsModifier.clickable {
+            shapes = skipShapes,
+            enabled = playerState.skipForwardEnabled,
+            colors = skipColors,
+            modifier = Modifier.size(skipButtonSize)
+        ) {
+            Icon(
+                imageVector = Icons.Rounded.SkipNext,
+                contentDescription = "Skip Forward",
+                modifier = Modifier.size(28.dp)
+            )
+        }
+
+        val isRepeatActive = playerState.repeatMode != MediaPlaybackAutoRepeatMode.NONE
+        FilledTonalIconToggleButton(
+            checked = isRepeatActive,
+            onCheckedChange = {
                 commandHandler.invoke(AppleMusicControlButtons.REPEAT)
-            }
-        )
+            },
+            shapes = toggleShapes,
+            colors = toggleColors,
+            modifier = Modifier.size(toggleButtonSize)
+        ) {
+            Icon(
+                imageVector = when (playerState.repeatMode) {
+                    MediaPlaybackAutoRepeatMode.TRACK -> Icons.Rounded.RepeatOneOn
+                    MediaPlaybackAutoRepeatMode.LIST -> Icons.Rounded.RepeatOn
+                    else -> Icons.Rounded.Repeat
+                },
+                contentDescription = when (playerState.repeatMode) {
+                    MediaPlaybackAutoRepeatMode.TRACK -> "Repeat Track"
+                    MediaPlaybackAutoRepeatMode.LIST -> "Repeat On"
+                    else -> "Repeat Off"
+                },
+                modifier = Modifier.size(22.dp)
+            )
+        }
     }
 }
 
 @Composable
 private fun PlayerVolume(
     modifier: Modifier = Modifier,
-    buttonSize: Dp = 32.dp,
     volume: Float,
     isMuted: Boolean = false,
+    isLandscape: Boolean = false,
     onVolumeChanged: (Float) -> Unit = {},
     onMuteChanged: (Boolean) -> Unit = {}
 ) {
-    Row(
+    val interactionSource = remember { MutableInteractionSource() }
+    val isPressed by interactionSource.collectIsPressedAsState()
+    val isDragged by interactionSource.collectIsDraggedAsState()
+
+    val sliderState = rememberSliderState(
+        value = volume,
+        trackRange = 0f..1f
+    )
+    val isScrubbing = isPressed || isDragged
+    var delayUpdate by remember { mutableStateOf(false) }
+
+    Surface(
         modifier = modifier
-            .widthIn(max = 600.dp)
-            .fillMaxWidth(fraction = 0.6f),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
+            .widthIn(max = 420.dp)
+            .fillMaxWidth(if (isLandscape) 0.94f else 0.90f),
+        shape = CircleShape,
+        color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.78f),
+        tonalElevation = 2.dp
     ) {
-        val buttonsModifier = Modifier
-            .size(buttonSize)
-            .clip(MaterialTheme.shapes.small)
-            .semantics { role = Role.Button }
-
-        val interactionSource = remember { MutableInteractionSource() }
-        val isPressed by interactionSource.collectIsPressedAsState()
-        val isDragged by interactionSource.collectIsDraggedAsState()
-
-        val sliderState = rememberSliderState(
-            value = volume,
-            trackRange = 0f..1f
-        )
-        val isScrubbing = isPressed || isDragged
-        var delayUpdate by remember { mutableStateOf(false) }
-
-        Image(
-            imageVector = if (isMuted) {
-                Icons.AutoMirrored.Rounded.VolumeOff
-            } else {
-                Icons.AutoMirrored.Rounded.VolumeUp
-            },
-            contentDescription = "Mute",
-            contentScale = ContentScale.Fit,
-            colorFilter = ColorFilter.tint(LocalContentColor.current),
-            modifier = buttonsModifier.clickable { onMuteChanged(!isMuted) }
-        )
-
-        Slider(
-            state = sliderState,
-            onValueChange = {
-                sliderState.value = it
-            },
-            modifier = Modifier.weight(1f, fill = true),
-            onValueChangeFinished = {
-                onVolumeChanged(sliderState.value)
-            },
-            colors = SliderDefaults.colors(
-                activeTrackColor = Color(
-                    ColorUtils.blendARGB(
-                        MaterialTheme.colorScheme.primary.toArgb(),
-                        Color.Black.toArgb(),
-                        0.25f
-                    )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(start = 8.dp, end = 16.dp, top = 4.dp, bottom = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            FilledTonalIconToggleButton(
+                checked = isMuted,
+                onCheckedChange = { onMuteChanged(!isMuted) },
+                shapes = IconButtonDefaults.toggleableShapes(
+                    shape = IconButtonDefaults.smallRoundShape,
+                    pressedShape = IconButtonDefaults.smallPressedShape,
+                    checkedShape = IconButtonDefaults.smallSelectedRoundShape
                 ),
-                activeTickColor = Color(
-                    ColorUtils.blendARGB(
-                        MaterialTheme.colorScheme.primary.toArgb(),
-                        Color.White.toArgb(),
-                        0.25f
-                    )
+                colors = IconButtonDefaults.filledTonalIconToggleButtonColors(
+                    containerColor = Color.Transparent,
+                    contentColor = MaterialTheme.colorScheme.onSurfaceVariant,
+                    checkedContainerColor = MaterialTheme.colorScheme.secondaryContainer,
+                    checkedContentColor = MaterialTheme.colorScheme.onSecondaryContainer
+                ),
+                modifier = Modifier.size(40.dp)
+            ) {
+                Icon(
+                    imageVector = if (isMuted) {
+                        Icons.AutoMirrored.Rounded.VolumeOff
+                    } else {
+                        Icons.AutoMirrored.Rounded.VolumeUp
+                    },
+                    contentDescription = if (isMuted) "Unmute" else "Mute",
+                    modifier = Modifier.size(20.dp)
                 )
-            ),
-            interactionSource = interactionSource
-        )
-
-        Text(
-            modifier = Modifier.widthIn(min = buttonSize),
-            text = sliderState.value.times(100).roundToInt().toString(),
-            textAlign = TextAlign.Center,
-            style = MaterialTheme.typography.labelLarge
-        )
-
-        LaunchedEffect(isScrubbing) {
-            if (!isScrubbing) {
-                delayUpdate = true
             }
+
+            Slider(
+                state = sliderState,
+                onValueChange = {
+                    sliderState.value = it
+                },
+                modifier = Modifier.weight(1f),
+                onValueChangeFinished = {
+                    onVolumeChanged(sliderState.value)
+                },
+                colors = SliderDefaults.colors(
+                    thumbColor = MaterialTheme.colorScheme.primary,
+                    activeTrackColor = MaterialTheme.colorScheme.primary,
+                    inactiveTrackColor = MaterialTheme.colorScheme.surfaceContainerHighest
+                ),
+                interactionSource = interactionSource
+            )
+
+            Text(
+                modifier = Modifier.widthIn(min = 32.dp),
+                text = sliderState.value.times(100).roundToInt().toString(),
+                textAlign = TextAlign.End,
+                style = MaterialTheme.typography.labelLargeEmphasized.copy(
+                    fontFeatureSettings = "tnum"
+                ),
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
         }
+    }
 
-        LaunchedEffect(isScrubbing, volume) {
-            if (!isScrubbing) {
-                if (delayUpdate) {
-                    delayUpdate = false
-                    delay(1.seconds)
-                }
+    LaunchedEffect(isScrubbing) {
+        if (!isScrubbing) {
+            delayUpdate = true
+        }
+    }
 
-                sliderState.value = volume
+    LaunchedEffect(isScrubbing, volume) {
+        if (!isScrubbing) {
+            if (delayUpdate) {
+                delayUpdate = false
+                delay(1.seconds)
             }
+
+            sliderState.value = volume
         }
     }
 }
@@ -823,8 +997,11 @@ private fun PlayerDynamicTheme(
     content: @Composable () -> Unit
 ) {
     val surfaceColor = MaterialTheme.colorScheme.surface
+    val defaultPrimary = MaterialTheme.colorScheme.primary
+    val defaultOnPrimary = MaterialTheme.colorScheme.onPrimary
     val dominantColorState = rememberDominantColorState(
-        defaultColor = MaterialTheme.colorScheme.surface
+        defaultColor = defaultPrimary,
+        defaultOnColor = defaultOnPrimary
     ) { color ->
         // We want a color which has sufficient contrast against the surface color
         color.contrastAgainst(surfaceColor) >= MinContrastOfPrimaryVsSurface
@@ -845,7 +1022,7 @@ private fun PlayerDynamicTheme(
                 ImageBackground(
                     bitmap = it,
                     overlay = {
-                        drawRect(surfaceColor.copy(alpha = 0.9f))
+                        drawRect(surfaceColor.copy(alpha = 0.88f))
                     }
                 )
             }
@@ -899,7 +1076,34 @@ private fun PreviewPlayerContent() {
         volumeState = VolumeState(0.5f, isMuted = false)
     )
 
-    MediaControllerRemoteTheme(darkTheme = true) {
+    MediaControllerRemoteTheme(darkTheme = true, dynamicColor = false) {
+        Box {
+            PlayerScreen(playerState = playerState)
+        }
+    }
+}
+
+@Preview(name = "Live Radio", device = Devices.PHONE)
+@Composable
+private fun PreviewPlayerRadioContent() {
+    val playerState = AMPlayerState(
+        isPlaying = true,
+        playPauseStopButtonState = PlayPauseStopButtonState.STOP,
+        shuffleEnabled = false,
+        repeatMode = MediaPlaybackAutoRepeatMode.NONE,
+        skipBackEnabled = false,
+        skipForwardEnabled = false,
+        seekEnabled = false,
+        isRadio = true,
+        trackData = TrackData(
+            name = "Apple Music 1",
+            artist = "Live Radio Show",
+            album = "Beats Radio"
+        ),
+        volumeState = VolumeState(0.75f, isMuted = false)
+    )
+
+    MediaControllerRemoteTheme(darkTheme = true, dynamicColor = false) {
         Box {
             PlayerScreen(playerState = playerState)
         }
@@ -977,12 +1181,13 @@ private fun PlayerLoadingContent(
         modifier = modifier
             .fillMaxSize()
             .verticalGradientScrim(
-                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.50f),
+                color = MaterialTheme.colorScheme.primary.copy(alpha = 0.24f),
                 startYPercentage = 1f,
-                endYPercentage = 0f
+                endYPercentage = 0f,
+                decay = 1.4f
             )
             .systemBarsPadding()
-            .padding(horizontal = 8.dp),
+            .padding(horizontal = 16.dp),
         horizontalAlignment = Alignment.CenterHorizontally
     ) {
         TopAppBar()
@@ -991,28 +1196,28 @@ private fun PlayerLoadingContent(
             Row(
                 modifier = Modifier
                     .fillMaxSize()
-                    .padding(horizontal = 8.dp),
+                    .padding(horizontal = 8.dp, vertical = 4.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 Column(
                     modifier = Modifier
-                        .weight(1f)
+                        .weight(0.95f)
                         .fillMaxHeight(),
                     horizontalAlignment = Alignment.CenterHorizontally,
                     verticalArrangement = Arrangement.Center
                 ) {
                     ShimmerPlaceholder(
                         shimmerProgress = shimmerProgress,
-                        shape = MaterialTheme.shapes.medium,
+                        shape = MaterialTheme.shapes.extraLarge,
                         modifier = Modifier
                             .weight(1f, fill = false)
-                            .padding(top = 8.dp)
-                            .sizeIn(maxWidth = 500.dp, maxHeight = 500.dp)
+                            .padding(top = 4.dp)
+                            .sizeIn(maxWidth = 460.dp, maxHeight = 460.dp)
                             .aspectRatio(1f)
                     )
-                    Spacer(modifier = Modifier.height(16.dp))
+                    Spacer(modifier = Modifier.height(12.dp))
                     PlayerMetadataPlaceholder(shimmerProgress = shimmerProgress)
-                    Spacer(modifier = Modifier.height(8.dp))
+                    Spacer(modifier = Modifier.height(4.dp))
                 }
                 Spacer(modifier = Modifier.width(24.dp))
                 Column(
@@ -1032,31 +1237,32 @@ private fun PlayerLoadingContent(
             Column(
                 horizontalAlignment = Alignment.CenterHorizontally,
                 modifier = Modifier
+                    .widthIn(max = 560.dp)
                     .fillMaxSize()
                     .padding(horizontal = 8.dp)
             ) {
-                Spacer(modifier = Modifier.weight(1f))
+                Spacer(modifier = Modifier.weight(0.8f))
                 ShimmerPlaceholder(
                     shimmerProgress = shimmerProgress,
-                    shape = MaterialTheme.shapes.medium,
+                    shape = MaterialTheme.shapes.extraLarge,
                     modifier = Modifier
-                        .weight(10f)
-                        .sizeIn(maxWidth = 500.dp, maxHeight = 500.dp)
+                        .weight(9.5f)
+                        .sizeIn(maxWidth = 460.dp, maxHeight = 460.dp)
                         .aspectRatio(1f)
                 )
-                Spacer(modifier = Modifier.height(32.dp))
+                Spacer(modifier = Modifier.height(28.dp))
                 PlayerMetadataPlaceholder(shimmerProgress = shimmerProgress)
-                Spacer(modifier = Modifier.height(32.dp))
+                Spacer(modifier = Modifier.height(24.dp))
                 Column(
                     horizontalAlignment = Alignment.CenterHorizontally,
-                    modifier = Modifier.weight(10f)
+                    modifier = Modifier.weight(9.5f)
                 ) {
                     PlayerControlsPlaceholder(
                         shimmerProgress = shimmerProgress,
                         isLandscape = false
                     )
                 }
-                Spacer(modifier = Modifier.weight(1f))
+                Spacer(modifier = Modifier.weight(0.8f))
             }
         }
     }
@@ -1076,21 +1282,21 @@ private fun PlayerMetadataPlaceholder(
             shape = CircleShape,
             modifier = Modifier
                 .width(200.dp)
-                .height(24.dp)
+                .height(26.dp)
         )
         ShimmerPlaceholder(
             shimmerProgress = shimmerProgress,
             shape = CircleShape,
             modifier = Modifier
                 .width(140.dp)
-                .height(16.dp)
+                .height(18.dp)
         )
         ShimmerPlaceholder(
             shimmerProgress = shimmerProgress,
             shape = CircleShape,
             modifier = Modifier
                 .width(110.dp)
-                .height(16.dp)
+                .height(14.dp)
         )
     }
 }
@@ -1100,9 +1306,28 @@ private fun PlayerControlsPlaceholder(
     shimmerProgress: () -> Float,
     isLandscape: Boolean
 ) {
+    val toggleButtonSize = if (isLandscape) 44.dp else 48.dp
+    val skipButtonSize = if (isLandscape) 52.dp else 56.dp
+    val heroWidth = if (isLandscape) 76.dp else 88.dp
+    val heroHeight = if (isLandscape) 64.dp else 72.dp
+    val spacing = if (isLandscape) 10.dp else 14.dp
+
     // Slider placeholder
     Column(modifier = Modifier.fillMaxWidth()) {
-        Row(modifier = Modifier.fillMaxWidth()) {
+        Spacer(modifier = Modifier.height(12.dp))
+        ShimmerPlaceholder(
+            shimmerProgress = shimmerProgress,
+            shape = CircleShape,
+            modifier = Modifier
+                .fillMaxWidth()
+                .height(12.dp)
+        )
+        Spacer(modifier = Modifier.height(12.dp))
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp)
+        ) {
             ShimmerPlaceholder(
                 shimmerProgress = shimmerProgress,
                 shape = CircleShape,
@@ -1119,83 +1344,53 @@ private fun PlayerControlsPlaceholder(
                     .height(14.dp)
             )
         }
-        Spacer(modifier = Modifier.height(16.dp))
-        ShimmerPlaceholder(
-            shimmerProgress = shimmerProgress,
-            shape = CircleShape,
-            modifier = Modifier
-                .fillMaxWidth()
-                .height(8.dp)
-        )
-        Spacer(modifier = Modifier.height(16.dp))
     }
+
+    Spacer(modifier = Modifier.height(if (isLandscape) 12.dp else 16.dp))
 
     // Buttons placeholder
     Row(
-        modifier = Modifier
-            .padding(vertical = 8.dp)
-            .fillMaxWidth(),
+        modifier = Modifier.fillMaxWidth(),
         verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.SpaceEvenly
+        horizontalArrangement = Arrangement.spacedBy(spacing, Alignment.CenterHorizontally)
     ) {
         ShimmerPlaceholder(
             shimmerProgress = shimmerProgress,
             shape = CircleShape,
-            modifier = Modifier.size(32.dp)
-        )
-        Spacer(modifier = Modifier.width(4.dp))
-        ShimmerPlaceholder(
-            shimmerProgress = shimmerProgress,
-            shape = CircleShape,
-            modifier = Modifier.size(48.dp)
+            modifier = Modifier.size(toggleButtonSize)
         )
         ShimmerPlaceholder(
             shimmerProgress = shimmerProgress,
             shape = CircleShape,
-            modifier = Modifier.size(72.dp)
+            modifier = Modifier.size(skipButtonSize)
+        )
+        ShimmerPlaceholder(
+            shimmerProgress = shimmerProgress,
+            shape = RoundedCornerShape(24.dp),
+            modifier = Modifier.size(width = heroWidth, height = heroHeight)
         )
         ShimmerPlaceholder(
             shimmerProgress = shimmerProgress,
             shape = CircleShape,
-            modifier = Modifier.size(48.dp)
+            modifier = Modifier.size(skipButtonSize)
         )
-        Spacer(modifier = Modifier.width(4.dp))
         ShimmerPlaceholder(
             shimmerProgress = shimmerProgress,
             shape = CircleShape,
-            modifier = Modifier.size(32.dp)
+            modifier = Modifier.size(toggleButtonSize)
         )
     }
 
-    // Volume placeholder
-    Spacer(modifier = Modifier.height(if (isLandscape) 8.dp else 24.dp))
-    Row(
+    // Volume pill placeholder
+    Spacer(modifier = Modifier.height(if (isLandscape) 16.dp else 28.dp))
+    ShimmerPlaceholder(
+        shimmerProgress = shimmerProgress,
+        shape = CircleShape,
         modifier = Modifier
-            .widthIn(max = 600.dp)
-            .fillMaxWidth(fraction = 0.6f),
-        verticalAlignment = Alignment.CenterVertically,
-        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.CenterHorizontally)
-    ) {
-        ShimmerPlaceholder(
-            shimmerProgress = shimmerProgress,
-            shape = CircleShape,
-            modifier = Modifier.size(32.dp)
-        )
-        ShimmerPlaceholder(
-            shimmerProgress = shimmerProgress,
-            shape = CircleShape,
-            modifier = Modifier
-                .weight(1f, fill = true)
-                .height(8.dp)
-        )
-        ShimmerPlaceholder(
-            shimmerProgress = shimmerProgress,
-            shape = CircleShape,
-            modifier = Modifier
-                .width(32.dp)
-                .height(16.dp)
-        )
-    }
+            .widthIn(max = 420.dp)
+            .fillMaxWidth(if (isLandscape) 0.94f else 0.90f)
+            .height(56.dp)
+    )
 }
 
 @Preview(device = Devices.PHONE)
@@ -1203,7 +1398,7 @@ private fun PlayerControlsPlaceholder(
 @Preview(device = Devices.TABLET)
 @Composable
 private fun PreviewPlayerLoadingContent() {
-    MediaControllerRemoteTheme(darkTheme = true) {
+    MediaControllerRemoteTheme(darkTheme = true, dynamicColor = false) {
         Box {
             PlayerLoadingScreen()
         }

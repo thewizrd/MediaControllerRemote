@@ -20,8 +20,6 @@ import android.content.Context
 import android.graphics.Bitmap
 import androidx.collection.LruCache
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.Spring
-import androidx.compose.animation.core.spring
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.Immutable
@@ -56,14 +54,17 @@ fun DynamicThemePrimaryColorsFromImage(
     dominantColorState: DominantColorState = rememberDominantColorState(),
     content: @Composable () -> Unit
 ) {
+    val colorAnimationSpec = MaterialTheme.motionScheme.slowEffectsSpec<Color>()
     val colors = MaterialTheme.colorScheme.copy(
         primary = animateColorAsState(
             dominantColorState.color,
-            spring(stiffness = Spring.StiffnessLow), label = "primary"
+            colorAnimationSpec,
+            label = "primary"
         ).value,
         onPrimary = animateColorAsState(
             dominantColorState.onColor,
-            spring(stiffness = Spring.StiffnessLow), label = "onPrimary"
+            colorAnimationSpec,
+            label = "onPrimary"
         ).value
     )
     MaterialTheme(colorScheme = colors, content = content)
@@ -136,11 +137,11 @@ class DominantColorState(
     }
 
     /**
-     * Reset the color values to [defaultColor].
+     * Reset the color values to [defaultColor] and [defaultOnColor].
      */
     fun reset() {
         color = defaultColor
-        onColor = defaultColor
+        onColor = defaultOnColor
     }
 }
 
