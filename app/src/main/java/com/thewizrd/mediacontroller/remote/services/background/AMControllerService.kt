@@ -16,7 +16,6 @@ import android.os.Handler
 import android.os.Looper
 import android.util.Log
 import androidx.annotation.OptIn
-import androidx.compose.ui.util.fastCoerceIn
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import androidx.core.app.ServiceCompat
@@ -65,6 +64,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+import kotlin.math.roundToInt
 import androidx.media3.session.R as mediaSessionRes
 import androidx.media3.ui.R as mediaUiRes
 
@@ -538,7 +538,8 @@ class AMControllerService : CustomMediaControllerService() {
         }
 
         override fun getDeviceVolume(): Int {
-            return playerState?.volumeState?.volume?.times(100)?.toInt() ?: super.getDeviceVolume()
+            return playerState?.volumeState?.volume?.times(100)?.roundToInt()
+                ?: super.getDeviceVolume()
         }
 
         @Deprecated("Deprecated in Java")
@@ -569,7 +570,7 @@ class AMControllerService : CustomMediaControllerService() {
 
         @Deprecated("Deprecated in Java", ReplaceWith("increaseDeviceVolume(0)"))
         override fun increaseDeviceVolume() {
-            volume = volume.plus(0.05f).fastCoerceIn(0f, 1f)
+            volume = ((volume * 100f).roundToInt() + 5).coerceIn(0, 100) / 100f
         }
 
         override fun increaseDeviceVolume(flags: Int) {
@@ -578,7 +579,7 @@ class AMControllerService : CustomMediaControllerService() {
 
         @Deprecated("Deprecated in Java", ReplaceWith("decreaseDeviceVolume(0)"))
         override fun decreaseDeviceVolume() {
-            volume = volume.minus(0.05f).fastCoerceIn(0f, 1f)
+            volume = ((volume * 100f).roundToInt() - 5).coerceIn(0, 100) / 100f
         }
 
         override fun decreaseDeviceVolume(flags: Int) {

@@ -95,15 +95,16 @@ import androidx.compose.ui.graphics.asImageBitmap
 import androidx.compose.ui.graphics.drawscope.DrawScope
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.key.Key
+import androidx.compose.ui.input.key.KeyEventType
 import androidx.compose.ui.input.key.key
 import androidx.compose.ui.input.key.onKeyEvent
+import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.tooling.preview.Devices
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.util.fastCoerceIn
 import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
@@ -216,8 +217,12 @@ fun PlayerScreen(
                     when (event.key) {
                         Key.VolumeUp -> {
                             if (playerState.volumeState != null) {
-                                keyVolume = (keyVolume + 0.05f).fastCoerceIn(0f, 1f)
-                                onVolumeChanged(keyVolume)
+                                if (event.type == KeyEventType.KeyDown) {
+                                    val newVolume =
+                                        ((keyVolume * 100f).roundToInt() + 5).coerceIn(0, 100)
+                                    keyVolume = newVolume / 100f
+                                    onVolumeChanged(keyVolume)
+                                }
                                 true
                             } else {
                                 false
@@ -226,8 +231,12 @@ fun PlayerScreen(
 
                         Key.VolumeDown -> {
                             if (playerState.volumeState != null) {
-                                keyVolume = (keyVolume - 0.05f).fastCoerceIn(0f, 1f)
-                                onVolumeChanged(keyVolume)
+                                if (event.type == KeyEventType.KeyDown) {
+                                    val newVolume =
+                                        ((keyVolume * 100f).roundToInt() - 5).coerceIn(0, 100)
+                                    keyVolume = newVolume / 100f
+                                    onVolumeChanged(keyVolume)
+                                }
                                 true
                             } else {
                                 false
@@ -236,7 +245,9 @@ fun PlayerScreen(
 
                         Key.VolumeMute -> {
                             if (playerState.volumeState != null) {
-                                onMuteChanged(!playerState.volumeState.isMuted)
+                                if (event.type == KeyEventType.KeyDown) {
+                                    onMuteChanged(!playerState.volumeState.isMuted)
+                                }
                                 true
                             } else {
                                 false
