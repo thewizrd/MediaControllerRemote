@@ -117,9 +117,6 @@ dependencies {
 
     implementation(libs.kotlinx.coroutines.guava)
 
-    implementation(libs.rx2dnssd)
-    implementation(libs.kotlinx.coroutines.rx2)
-
     implementation(libs.retrofit)
     implementation(libs.retrofit.converter.moshi)
     implementation(libs.moshi)
