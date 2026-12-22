@@ -38,6 +38,8 @@ import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionResult
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import com.squareup.moshi.Moshi
+import com.squareup.moshi.Types
 import com.thewizrd.mediacontroller.remote.BuildConfig
 import com.thewizrd.mediacontroller.remote.MainActivity
 import com.thewizrd.mediacontroller.remote.R
@@ -46,6 +48,7 @@ import com.thewizrd.mediacontroller.remote.media.RemoteTimeline
 import com.thewizrd.mediacontroller.remote.media.createPositionInfo
 import com.thewizrd.mediacontroller.remote.model.AppleMusicControlButtons
 import com.thewizrd.mediacontroller.remote.model.MediaPlaybackAutoRepeatMode
+import com.thewizrd.mediacontroller.remote.model.SessionInfo
 import com.thewizrd.mediacontroller.remote.model.getKey
 import com.thewizrd.mediacontroller.remote.preferences.PREFKEY_LASTSERVICEADDRESS
 import com.thewizrd.mediacontroller.remote.preferences.dataStore
@@ -83,8 +86,11 @@ class AMControllerService : CustomMediaControllerService() {
             "MediaController.Remote.action.STOP_SERVICE_IF_NEEDED"
         private const val ACTION_TOGGLE_SHUFFLE = "MediaController.Remote.action.TOGGLE_SHUFFLE"
         private const val ACTION_TOGGLE_REPEAT = "MediaController.Remote.action.TOGGLE_REPEAT"
+        const val ACTION_SELECT_SESSION = "MediaController.Remote.action.SELECT_SESSION"
 
         private const val EXTRA_SERVICE_URL = "MediaController.Remote.extra.SERVICE_URL"
+        const val EXTRA_SESSION_ID = "MediaController.Remote.extra.SESSION_ID"
+        const val EXTRA_SESSIONS_JSON = "MediaController.Remote.extra.SESSIONS_JSON"
 
         private const val SESSION_CMD_TOGGLE_SHUFFLE_ON = "${ACTION_TOGGLE_SHUFFLE}-${false}"
         private const val SESSION_CMD_TOGGLE_SHUFFLE_OFF = "${ACTION_TOGGLE_SHUFFLE}-${true}"
@@ -150,6 +156,13 @@ class AMControllerService : CustomMediaControllerService() {
     private var mediaSession: MediaSession? = null
     private var baseServiceUrl: String? = null
     private var playerState: AMPlayerState? = null
+    private var currentSessions: List<SessionInfo> = emptyList()
+
+    private val moshi = Moshi.Builder().build()
+    private val sessionListAdapter by lazy {
+        val type = Types.newParameterizedType(List::class.java, SessionInfo::class.java)
+        moshi.adapter<List<SessionInfo>>(type).lenient()
+    }
 
     private lateinit var amRemoteViewModel: Lazy<AMRemoteViewModel>
 
@@ -221,6 +234,8 @@ class AMControllerService : CustomMediaControllerService() {
         amRemoteViewModel = createRemoteViewModelLazy()
         isConnected = false
         playerState = null
+        currentSessions = emptyList()
+        mediaSession?.sessionExtras = buildSessionsExtras(emptyList())
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -355,6 +370,7 @@ class AMControllerService : CustomMediaControllerService() {
                     return@launch
                 }
 
+                vm.updateSessions()
                 vm.startPolling()
 
                 launch(Dispatchers.Main.immediate) {
@@ -362,6 +378,13 @@ class AMControllerService : CustomMediaControllerService() {
                         if (it is IOException) {
                             stopService()
                         }
+                    }
+                }
+
+                launch(Dispatchers.Main.immediate) {
+                    vm.sessions.collect { sessions ->
+                        currentSessions = sessions
+                        mediaSession?.sessionExtras = buildSessionsExtras(sessions)
                     }
                 }
 
@@ -1073,6 +1096,7 @@ class AMControllerService : CustomMediaControllerService() {
                         add(SessionCommand(SESSION_CMD_TOGGLE_REPEAT_OFF, Bundle.EMPTY))
                         add(SessionCommand(SESSION_CMD_TOGGLE_REPEAT_ONE, Bundle.EMPTY))
                         add(SessionCommand(SESSION_CMD_TOGGLE_REPEAT_ALL, Bundle.EMPTY))
+                        add(SessionCommand(ACTION_SELECT_SESSION, Bundle.EMPTY))
                     }
                 }
                 .build()
@@ -1080,6 +1104,7 @@ class AMControllerService : CustomMediaControllerService() {
             return Futures.immediateFuture(
                 MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller)
                     .setAvailableSessionCommands(availableSessionCommands)
+                    .setSessionExtras(buildSessionsExtras(currentSessions))
                     .build()
             )
         }
@@ -1089,8 +1114,9 @@ class AMControllerService : CustomMediaControllerService() {
             controller: MediaSession.ControllerInfo
         ) {
             super.onPostConnect(session, controller)
-            // Let the controller know about the custom layout right after it connected.
+            // Let the controller know about the custom layout and available sessions right after it connected.
             session.setCustomLayout(controller, getCustomCommands())
+            session.setSessionExtras(controller, buildSessionsExtras(currentSessions))
         }
 
         override fun onCustomCommand(
@@ -1102,6 +1128,16 @@ class AMControllerService : CustomMediaControllerService() {
             val player = session.player
 
             when {
+                customCommand.customAction == ACTION_SELECT_SESSION -> {
+                    val sessionId = args.getString(EXTRA_SESSION_ID)
+                        ?: customCommand.customExtras.getString(EXTRA_SESSION_ID)
+                    if (!sessionId.isNullOrBlank()) {
+                        launchWithInitializedViewModel { vm ->
+                            vm.setActiveSession(sessionId)
+                        }
+                    }
+                }
+
                 customCommand.customAction.startsWith(ACTION_TOGGLE_SHUFFLE) -> {
                     val newState = player.shuffleModeEnabled.not()
                     player.shuffleModeEnabled = newState
@@ -1128,6 +1164,13 @@ class AMControllerService : CustomMediaControllerService() {
             }
 
             return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS));
+        }
+    }
+
+    private fun buildSessionsExtras(sessions: List<SessionInfo>): Bundle {
+        val json = runCatching { sessionListAdapter.toJson(sessions) }.getOrNull().orEmpty()
+        return Bundle().apply {
+            putString(EXTRA_SESSIONS_JSON, json)
         }
     }
 

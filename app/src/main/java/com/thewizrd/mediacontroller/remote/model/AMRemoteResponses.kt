@@ -4,6 +4,7 @@ import com.squareup.moshi.JsonClass
 
 @JsonClass(generateAdapter = true)
 data class PlayerStateResponse(
+    val sessionId: String? = null,
     val isPlaying: Boolean,
     val playPauseStopButtonState: String,
     val repeatMode: String,
@@ -49,4 +50,13 @@ data class EventMessage(
 data class VolumeState(
     val volume: Float,
     val isMuted: Boolean
+)
+
+@JsonClass(generateAdapter = true)
+data class SessionInfo(
+    val key: String,
+    val displayName: String,
+    val isActive: Boolean = false,
+    val isPlaying: Boolean = false,
+    val isSelected: Boolean = false
 )

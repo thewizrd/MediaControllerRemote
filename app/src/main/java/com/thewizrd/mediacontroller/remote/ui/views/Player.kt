@@ -19,6 +19,7 @@ import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.Image
 import androidx.compose.foundation.background
 import androidx.compose.foundation.basicMarquee
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.interaction.collectIsDraggedAsState
@@ -45,6 +46,9 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.VolumeOff
 import androidx.compose.material.icons.automirrored.rounded.VolumeUp
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.GraphicEq
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
@@ -56,6 +60,8 @@ import androidx.compose.material.icons.rounded.ShuffleOn
 import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.FilledIconToggleButton
 import androidx.compose.material3.FilledTonalIconButton
 import androidx.compose.material3.FilledTonalIconToggleButton
@@ -101,7 +107,9 @@ import androidx.compose.ui.input.key.onKeyEvent
 import androidx.compose.ui.input.key.type
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalConfiguration
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.tooling.preview.Devices
 import androidx.compose.ui.tooling.preview.Preview
 import androidx.compose.ui.unit.dp
@@ -109,9 +117,11 @@ import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.viewmodel.compose.LocalViewModelStoreOwner
 import androidx.lifecycle.viewmodel.compose.viewModel
+import com.thewizrd.mediacontroller.remote.R
 import com.thewizrd.mediacontroller.remote.model.AppleMusicControlButtons
 import com.thewizrd.mediacontroller.remote.model.MediaPlaybackAutoRepeatMode
 import com.thewizrd.mediacontroller.remote.model.PlayPauseStopButtonState
+import com.thewizrd.mediacontroller.remote.model.SessionInfo
 import com.thewizrd.mediacontroller.remote.model.TrackData
 import com.thewizrd.mediacontroller.remote.model.VolumeState
 import com.thewizrd.mediacontroller.remote.model.getKey
@@ -143,6 +153,7 @@ fun PlayerScreen(
     )
 
     val playerState by mediaCtrlrViewModel.playerState.collectAsState()
+    val sessions by mediaCtrlrViewModel.sessions.collectAsState()
     val controllerState by mediaCtrlrViewModel.controllerState.collectAsState()
 
     Crossfade(
@@ -154,6 +165,10 @@ fun PlayerScreen(
             PlayerScreen(
                 modifier = modifier,
                 playerState = playerState,
+                sessions = sessions,
+                onSessionSelected = { sessionId ->
+                    mediaCtrlrViewModel.selectSession(sessionId)
+                },
                 commandHandler = { command ->
                     mediaCtrlrViewModel.sendPlayerCommand(command)
                 },
@@ -200,6 +215,8 @@ fun PlayerScreen(
 fun PlayerScreen(
     modifier: Modifier = Modifier,
     playerState: AMPlayerState,
+    sessions: List<SessionInfo> = emptyList(),
+    onSessionSelected: (String) -> Unit = {},
     commandHandler: (String) -> Unit = {},
     onVolumeChanged: (Float) -> Unit = {},
     onMuteChanged: (Boolean) -> Unit = {},
@@ -260,6 +277,8 @@ fun PlayerScreen(
                 .focusRequester(focusRequester)
                 .focusable(),
             playerState = playerState,
+            sessions = sessions,
+            onSessionSelected = onSessionSelected,
             commandHandler = commandHandler,
             onVolumeChanged = onVolumeChanged,
             onMuteChanged = onMuteChanged,
@@ -283,6 +302,8 @@ fun PlayerScreen(
 fun PlayerContent(
     modifier: Modifier = Modifier,
     playerState: AMPlayerState,
+    sessions: List<SessionInfo> = emptyList(),
+    onSessionSelected: (String) -> Unit = {},
     commandHandler: (String) -> Unit = {},
     onVolumeChanged: (Float) -> Unit = {},
     onMuteChanged: (Boolean) -> Unit = {},
@@ -306,7 +327,10 @@ fun PlayerContent(
                 .padding(horizontal = 16.dp),
             horizontalAlignment = Alignment.CenterHorizontally
         ) {
-            TopAppBar()
+            TopAppBar(
+                sessions = sessions,
+                onSessionSelected = onSessionSelected
+            )
 
             if (isLandscape) {
                 Row(
@@ -484,18 +508,153 @@ private fun PlayerLiveIndicator(
 }
 
 @Composable
-private fun TopAppBar() {
+private fun TopAppBar(
+    sessions: List<SessionInfo> = emptyList(),
+    onSessionSelected: (String) -> Unit = {}
+) {
     val configuration = LocalConfiguration.current
     val isLandscape = configuration.orientation == Configuration.ORIENTATION_LANDSCAPE &&
             configuration.smallestScreenWidthDp < 600
+    val selectedSession = remember(sessions) {
+        sessions.firstOrNull { it.isSelected } ?: sessions.firstOrNull()
+    }
+    val canSwitch = sessions.size > 1
+    var expanded by remember { mutableStateOf(false) }
+
+    LaunchedEffect(canSwitch) {
+        if (!canSwitch) {
+            expanded = false
+        }
+    }
 
     Row(
         modifier = Modifier
             .fillMaxWidth()
-            .heightIn(min = if (isLandscape) 4.dp else 24.dp),
-        verticalAlignment = Alignment.CenterVertically
+            .heightIn(min = if (isLandscape) 4.dp else 24.dp)
+            .padding(vertical = if (isLandscape) 2.dp else 6.dp),
+        verticalAlignment = Alignment.CenterVertically,
+        horizontalArrangement = Arrangement.Center
     ) {
-        Spacer(Modifier.weight(1f))
+        if (selectedSession != null) {
+            Box {
+                Surface(
+                    shape = CircleShape,
+                    color = MaterialTheme.colorScheme.surfaceContainerHigh.copy(alpha = 0.78f),
+                    contentColor = MaterialTheme.colorScheme.onSurface,
+                    tonalElevation = 2.dp
+                ) {
+                    Row(
+                        modifier = Modifier
+                            .clip(CircleShape)
+                            .clickable(
+                                enabled = canSwitch,
+                                onClickLabel = stringResource(R.string.label_switch_session),
+                                onClick = { expanded = true }
+                            )
+                            .padding(
+                                horizontal = if (isLandscape) 12.dp else 14.dp,
+                                vertical = if (isLandscape) 4.dp else 8.dp
+                            ),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        Icon(
+                            imageVector = if (selectedSession.isPlaying) {
+                                Icons.Rounded.GraphicEq
+                            } else {
+                                Icons.Rounded.MusicNote
+                            },
+                            contentDescription = null,
+                            tint = if (selectedSession.isPlaying) {
+                                MaterialTheme.colorScheme.primary
+                            } else {
+                                MaterialTheme.colorScheme.onSurfaceVariant
+                            },
+                            modifier = Modifier.size(16.dp)
+                        )
+                        Text(
+                            text = selectedSession.displayName,
+                            style = MaterialTheme.typography.labelLargeEmphasized,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier.widthIn(max = 200.dp)
+                        )
+                        if (canSwitch) {
+                            Icon(
+                                imageVector = Icons.Rounded.KeyboardArrowDown,
+                                contentDescription = stringResource(R.string.label_switch_session),
+                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                    }
+                }
+
+                DropdownMenu(
+                    expanded = expanded,
+                    onDismissRequest = { expanded = false }
+                ) {
+                    sessions.forEach { session ->
+                        DropdownMenuItem(
+                            text = {
+                                Column {
+                                    Text(
+                                        text = session.displayName,
+                                        style = MaterialTheme.typography.bodyLarge,
+                                        color = if (session.isSelected) {
+                                            MaterialTheme.colorScheme.primary
+                                        } else {
+                                            MaterialTheme.colorScheme.onSurface
+                                        }
+                                    )
+                                    if (session.isPlaying) {
+                                        Text(
+                                            text = stringResource(R.string.label_session_playing),
+                                            style = MaterialTheme.typography.labelSmall,
+                                            color = MaterialTheme.colorScheme.onSurfaceVariant
+                                        )
+                                    }
+                                }
+                            },
+                            leadingIcon = {
+                                Icon(
+                                    imageVector = if (session.isPlaying) {
+                                        Icons.Rounded.GraphicEq
+                                    } else {
+                                        Icons.Rounded.MusicNote
+                                    },
+                                    contentDescription = null,
+                                    tint = if (session.isSelected) {
+                                        MaterialTheme.colorScheme.primary
+                                    } else {
+                                        MaterialTheme.colorScheme.onSurfaceVariant
+                                    }
+                                )
+                            },
+                            trailingIcon = if (session.isSelected) {
+                                {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Check,
+                                        contentDescription = null,
+                                        tint = MaterialTheme.colorScheme.primary
+                                    )
+                                }
+                            } else {
+                                null
+                            },
+                            onClick = {
+                                expanded = false
+                                if (!session.isSelected) {
+                                    onSessionSelected(session.key)
+                                }
+                            }
+                        )
+                    }
+                }
+            }
+        } else {
+            Spacer(Modifier.weight(1f))
+        }
     }
 }
 
@@ -1089,7 +1248,25 @@ private fun PreviewPlayerContent() {
 
     MediaControllerRemoteTheme(darkTheme = true, dynamicColor = false) {
         Box {
-            PlayerScreen(playerState = playerState)
+            PlayerScreen(
+                playerState = playerState,
+                sessions = listOf(
+                    SessionInfo(
+                        key = "AMPreview",
+                        displayName = "Apple Music",
+                        isActive = true,
+                        isPlaying = true,
+                        isSelected = true
+                    ),
+                    SessionInfo(
+                        key = "iTunes",
+                        displayName = "iTunes",
+                        isActive = true,
+                        isPlaying = false,
+                        isSelected = false
+                    )
+                )
+            )
         }
     }
 }
@@ -1116,7 +1293,25 @@ private fun PreviewPlayerRadioContent() {
 
     MediaControllerRemoteTheme(darkTheme = true, dynamicColor = false) {
         Box {
-            PlayerScreen(playerState = playerState)
+            PlayerScreen(
+                playerState = playerState,
+                sessions = listOf(
+                    SessionInfo(
+                        key = "AMPreview",
+                        displayName = "Apple Music",
+                        isActive = true,
+                        isPlaying = true,
+                        isSelected = true
+                    ),
+                    SessionInfo(
+                        key = "iTunes",
+                        displayName = "iTunes",
+                        isActive = true,
+                        isPlaying = false,
+                        isSelected = false
+                    )
+                )
+            )
         }
     }
 }

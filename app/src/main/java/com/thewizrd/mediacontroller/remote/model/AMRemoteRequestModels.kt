@@ -39,4 +39,5 @@ object AMEventType {
     const val ARTWORK_CHANGED = "ArtworkChanged"
     const val VOLUME_CHANGED = "VolumeChanged"
     const val PLAYBACK_POSITION_CHANGED = "PlaybackPositionChanged"
+    const val SESSIONS_CHANGED = "SessionsChanged"
 }

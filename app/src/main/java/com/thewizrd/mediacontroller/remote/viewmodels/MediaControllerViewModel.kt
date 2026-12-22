@@ -2,6 +2,7 @@ package com.thewizrd.mediacontroller.remote.viewmodels
 
 import android.app.Application
 import android.content.ComponentName
+import android.os.Bundle
 import android.util.Log
 import androidx.annotation.FloatRange
 import androidx.lifecycle.AndroidViewModel
@@ -10,11 +11,15 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
+import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionToken
+import com.squareup.moshi.Moshi
+import com.squareup.moshi.Types
 import com.thewizrd.mediacontroller.remote.model.AMRemoteCommand
 import com.thewizrd.mediacontroller.remote.model.AppleMusicControlButtons
 import com.thewizrd.mediacontroller.remote.model.MediaPlaybackAutoRepeatMode
 import com.thewizrd.mediacontroller.remote.model.PlayPauseStopButtonState
+import com.thewizrd.mediacontroller.remote.model.SessionInfo
 import com.thewizrd.mediacontroller.remote.model.TrackData
 import com.thewizrd.mediacontroller.remote.model.VolumeState
 import com.thewizrd.mediacontroller.remote.services.background.AMControllerService
@@ -48,13 +53,26 @@ class MediaControllerViewModel internal constructor(
 
     private var controller: MediaController? = null
 
+    private val moshi = Moshi.Builder().build()
+    private val sessionListAdapter by lazy {
+        val type = Types.newParameterizedType(List::class.java, SessionInfo::class.java)
+        moshi.adapter<List<SessionInfo>>(type).lenient()
+    }
+
     private val _playerState = MutableStateFlow(AMPlayerState())
+    private val _sessions = MutableStateFlow<List<SessionInfo>>(emptyList())
     private val _controllerState = MutableStateFlow(ControllerState.LOADING)
 
     val playerState = _playerState.stateIn(
         viewModelScope,
         SharingStarted.Lazily,
         _playerState.value
+    )
+
+    val sessions = _sessions.stateIn(
+        viewModelScope,
+        SharingStarted.Lazily,
+        _sessions.value
     )
 
     val controllerState = _controllerState.stateIn(
@@ -76,7 +94,13 @@ class MediaControllerViewModel internal constructor(
                     val listener = object : MediaController.Listener {
                         override fun onDisconnected(controller: MediaController) {
                             super.onDisconnected(controller)
+                            _sessions.value = emptyList()
                             _controllerState.update { ControllerState.DISCONNECTED }
+                        }
+
+                        override fun onExtrasChanged(controller: MediaController, extras: Bundle) {
+                            super.onExtrasChanged(controller, extras)
+                            updateSessionsFromExtras(extras)
                         }
                     }
 
@@ -84,6 +108,7 @@ class MediaControllerViewModel internal constructor(
                         .also {
                             it.addListener(mediaControllerListener)
                             controller = it
+                            updateSessionsFromExtras(it.sessionExtras)
 
                             if (!it.isLoading) {
                                 updatePlayerState()
@@ -200,6 +225,33 @@ class MediaControllerViewModel internal constructor(
 
     fun updatePlayerPosition(positionMs: Long) {
         controller?.seekTo(positionMs)
+    }
+
+    fun selectSession(sessionId: String) {
+        controller?.sendCustomCommand(
+            SessionCommand(AMControllerService.ACTION_SELECT_SESSION, Bundle()),
+            Bundle().apply {
+                putString(AMControllerService.EXTRA_SESSION_ID, sessionId)
+            }
+        )
+    }
+
+    private fun updateSessionsFromExtras(extras: Bundle?) {
+        val json = extras?.getString(AMControllerService.EXTRA_SESSIONS_JSON) ?: return
+        if (json.isBlank()) {
+            _sessions.value = emptyList()
+            return
+        }
+
+        runCatching {
+            sessionListAdapter.fromJson(json)
+        }.onSuccess { parsed ->
+            if (parsed != null) {
+                _sessions.value = parsed
+            }
+        }.onFailure {
+            Log.e("MediaControllerVM", "Error parsing sessions extras", it)
+        }
     }
 
     private val mediaControllerListener = object : Player.Listener {

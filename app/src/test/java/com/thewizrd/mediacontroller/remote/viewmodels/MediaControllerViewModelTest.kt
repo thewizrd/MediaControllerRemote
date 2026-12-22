@@ -1,14 +1,18 @@
 package com.thewizrd.mediacontroller.remote.viewmodels
 
+import android.os.Bundle
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.ViewModelProvider
 import androidx.lifecycle.ViewModelStore
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.session.MediaController
+import androidx.media3.session.SessionCommand
 import com.thewizrd.mediacontroller.remote.model.MediaPlaybackAutoRepeatMode
 import com.thewizrd.mediacontroller.remote.model.PlayPauseStopButtonState
+import com.thewizrd.mediacontroller.remote.model.SessionInfo
 import com.thewizrd.mediacontroller.remote.model.VolumeState
+import com.thewizrd.mediacontroller.remote.services.background.AMControllerService
 import com.thewizrd.mediacontroller.remote.viewmodels.MediaControllerViewModel.ControllerState
 import kotlinx.coroutines.CompletableDeferred
 import kotlinx.coroutines.ExperimentalCoroutinesApi
@@ -21,6 +25,7 @@ import org.junit.Assert.assertNull
 import org.junit.Assert.assertTrue
 import org.junit.Rule
 import org.junit.Test
+import org.mockito.kotlin.any
 import org.mockito.kotlin.argumentCaptor
 import org.mockito.kotlin.mock
 import org.mockito.kotlin.verify
@@ -273,5 +278,104 @@ class MediaControllerViewModelTest {
 
             controllerStateJob.cancel()
             playerStateJob.cancel()
+        }
+
+    @Test
+    fun sessions_readsInitialExtrasUpdatesOnExtrasChangedAndClearsOnDisconnect() =
+        runTest(mainDispatcherRule.dispatcher) {
+            val initialExtras = mock<Bundle>()
+            whenever(initialExtras.getString(AMControllerService.EXTRA_SESSIONS_JSON)).thenReturn(
+                """[{"key":"AMPreview","displayName":"Apple Music","isActive":true,"isPlaying":true,"isSelected":true}]"""
+            )
+
+            val controller = createMockController(isLoading = false)
+            whenever(controller.sessionExtras).thenReturn(initialExtras)
+
+            var capturedSessionListener: MediaController.Listener? = null
+            val vm = MediaControllerViewModel(
+                ctx = mock(),
+                controllerFactory = { listener ->
+                    capturedSessionListener = listener
+                    controller
+                },
+                autoInit = false
+            )
+
+            val sessionsJob = launch { vm.sessions.collect {} }
+
+            vm.initController()
+            advanceUntilIdle()
+
+            assertEquals(
+                listOf(
+                    SessionInfo(
+                        key = "AMPreview",
+                        displayName = "Apple Music",
+                        isActive = true,
+                        isPlaying = true,
+                        isSelected = true
+                    )
+                ),
+                vm.sessions.value
+            )
+
+            val updatedExtras = mock<Bundle>()
+            whenever(updatedExtras.getString(AMControllerService.EXTRA_SESSIONS_JSON)).thenReturn(
+                """[
+                    {"key":"AMPreview","displayName":"Apple Music","isActive":true,"isPlaying":false,"isSelected":false},
+                    {"key":"iTunes","displayName":"iTunes","isActive":true,"isPlaying":true,"isSelected":true}
+                ]"""
+            )
+            capturedSessionListener?.onExtrasChanged(controller, updatedExtras)
+            advanceUntilIdle()
+
+            assertEquals(
+                listOf(
+                    SessionInfo(
+                        key = "AMPreview",
+                        displayName = "Apple Music",
+                        isActive = true,
+                        isPlaying = false,
+                        isSelected = false
+                    ),
+                    SessionInfo(
+                        key = "iTunes",
+                        displayName = "iTunes",
+                        isActive = true,
+                        isPlaying = true,
+                        isSelected = true
+                    )
+                ),
+                vm.sessions.value
+            )
+
+            capturedSessionListener?.onDisconnected(controller)
+            advanceUntilIdle()
+            assertTrue(vm.sessions.value.isEmpty())
+
+            sessionsJob.cancel()
+        }
+
+    @Test
+    fun selectSession_sendsSelectSessionCustomCommand() =
+        runTest(mainDispatcherRule.dispatcher) {
+            val controller = createMockController(isLoading = false)
+            val vm = MediaControllerViewModel(
+                ctx = mock(),
+                controllerFactory = { controller },
+                autoInit = false
+            )
+
+            vm.initController()
+            advanceUntilIdle()
+
+            vm.selectSession("iTunes")
+
+            val commandCaptor = argumentCaptor<SessionCommand>()
+            verify(controller).sendCustomCommand(commandCaptor.capture(), any())
+            assertEquals(
+                AMControllerService.ACTION_SELECT_SESSION,
+                commandCaptor.firstValue.customAction
+            )
         }
 }

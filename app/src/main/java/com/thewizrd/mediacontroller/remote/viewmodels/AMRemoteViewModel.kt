@@ -4,12 +4,14 @@ import android.util.Log
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.squareup.moshi.Moshi
+import com.squareup.moshi.Types
 import com.thewizrd.mediacontroller.remote.BuildConfig
 import com.thewizrd.mediacontroller.remote.model.AMEventType
 import com.thewizrd.mediacontroller.remote.model.AMRemoteCommand
 import com.thewizrd.mediacontroller.remote.model.ArtworkResponse
 import com.thewizrd.mediacontroller.remote.model.EventMessage
 import com.thewizrd.mediacontroller.remote.model.PlayerStateResponse
+import com.thewizrd.mediacontroller.remote.model.SessionInfo
 import com.thewizrd.mediacontroller.remote.model.TrackData
 import com.thewizrd.mediacontroller.remote.model.VolumeState
 import com.thewizrd.mediacontroller.remote.model.getKey
@@ -47,6 +49,7 @@ class AMRemoteViewModel(serviceBaseUrl: String) : ViewModel() {
     private val amRemoteService: AMRemoteService = createAMRemoteService(serviceBaseUrl)
 
     private val _playerState = MutableStateFlow(AMPlayerState())
+    private val _sessions = MutableStateFlow<List<SessionInfo>>(emptyList())
     private val _connectionErrors =
         MutableSharedFlow<Throwable>(replay = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 
@@ -56,6 +59,12 @@ class AMRemoteViewModel(serviceBaseUrl: String) : ViewModel() {
         viewModelScope,
         SharingStarted.Lazily,
         _playerState.value
+    )
+
+    val sessions = _sessions.stateIn(
+        viewModelScope,
+        SharingStarted.Lazily,
+        _sessions.value
     )
 
     private val moshi = Moshi.Builder().build()
@@ -78,6 +87,11 @@ class AMRemoteViewModel(serviceBaseUrl: String) : ViewModel() {
 
     private val trackDataAdapter by lazy {
         moshi.adapter(TrackData::class.java).lenient()
+    }
+
+    private val sessionListAdapter by lazy {
+        val type = Types.newParameterizedType(List::class.java, SessionInfo::class.java)
+        moshi.adapter<List<SessionInfo>>(type).lenient()
     }
 
     private val amEventFlow = flow {
@@ -235,6 +249,14 @@ class AMRemoteViewModel(serviceBaseUrl: String) : ViewModel() {
                                     )
                                 }
                             }
+
+                            AMEventType.SESSIONS_CHANGED -> {
+                                val updatedSessions =
+                                    sessionListAdapter.fromJsonValue(event.payload)
+                                if (updatedSessions != null) {
+                                    _sessions.value = updatedSessions
+                                }
+                            }
                         }
                     }
             }
@@ -311,6 +333,24 @@ class AMRemoteViewModel(serviceBaseUrl: String) : ViewModel() {
             amRemoteService.updatePlaybackPosition(positionInSeconds).await()
         }.onFailure {
             Log.e("AMRemote", "error setting playback position", it)
+            handleConnectionError(it)
+        }
+    }
+
+    suspend fun updateSessions() = withContext(Dispatchers.IO) {
+        runCatching {
+            val sessions = amRemoteService.getSessions().await()
+            _sessions.value = sessions
+        }.onFailure {
+            Log.e("AMRemote", "error getting sessions", it)
+        }
+    }
+
+    suspend fun setActiveSession(sessionId: String) = withContext(Dispatchers.IO) {
+        runCatching {
+            amRemoteService.setActiveSession(sessionId).await()
+        }.onFailure {
+            Log.e("AMRemote", "error setting active session", it)
             handleConnectionError(it)
         }
     }
