@@ -20,8 +20,8 @@ android {
         minSdk = libs.versions.minSdkVersion.get().toInt()
         targetSdk = libs.versions.targetSdkVersion.get().toInt()
         // Version code format (targetSdk [xx], majorVersion[xx], minorVersion[xx], buildNum[xxx])
-        versionCode = 360103000
-        versionName = "1.3.0"
+        versionCode = 370104000
+        versionName = "1.4.0"
 
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
