@@ -38,7 +38,8 @@ import java.util.concurrent.TimeUnit
 abstract class BaseDiscoveryViewModel(private val app: Application) : AndroidViewModel(app) {
     companion object {
         const val SERVICE_TYPE = "_itunes-smtc._tcp"
-        const val SERVICE_NAME = "am-remote"
+        const val SERVICE_NAME = "media-controller-remote"
+        const val DISPLAY_NAME_ATTRIBUTE = "displayName"
     }
 
     private var initJob: Job? = null

@@ -130,6 +130,7 @@ open class NSDDiscoveryViewModel internal constructor(
     internal open fun createDiscoveryRequest(): DiscoveryRequest {
         return DiscoveryRequest.Builder(SERVICE_TYPE)
             .setFlags(DiscoveryRequest.FLAG_SHOW_PICKER)
+            .setDisplayNameAttribute(DISPLAY_NAME_ATTRIBUTE)
             .build()
     }
 
