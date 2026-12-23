@@ -51,6 +51,16 @@
                 <action android:name="android.media.browse.MediaBrowserService" />
             </intent-filter>
         </service>
+
+        <service
+            android:name=".services.background.RemoteMediaRouteProviderService"
+            android:enabled="true"
+            android:exported="true"
+            tools:targetApi="r">
+            <intent-filter>
+                <action android:name="android.media.MediaRoute2ProviderService" />
+            </intent-filter>
+        </service>
     </application>
 
 </manifest>

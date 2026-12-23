@@ -3,6 +3,7 @@ package com.thewizrd.mediacontroller.remote.services
 import com.thewizrd.mediacontroller.remote.model.AMRemoteCommand
 import com.thewizrd.mediacontroller.remote.model.ArtworkResponse
 import com.thewizrd.mediacontroller.remote.model.PlayerStateResponse
+import com.thewizrd.mediacontroller.remote.model.ServerInfoResponse
 import com.thewizrd.mediacontroller.remote.model.SessionInfo
 import com.thewizrd.mediacontroller.remote.model.http.createRetrofitBuilder
 import okhttp3.ResponseBody
@@ -45,6 +46,9 @@ interface AMRemoteService {
 
     @POST("api/am-remote/activeSession")
     fun setActiveSession(@Body sessionId: String): Call<Unit>
+
+    @GET("api/am-remote/serverInfo")
+    fun getServerInfo(): Call<ServerInfoResponse>
 }
 
 fun createAMRemoteService(serviceBaseUrl: String): AMRemoteService {

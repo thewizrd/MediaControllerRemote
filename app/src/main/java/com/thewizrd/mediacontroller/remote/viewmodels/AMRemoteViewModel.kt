@@ -50,6 +50,7 @@ class AMRemoteViewModel(serviceBaseUrl: String) : ViewModel() {
 
     private val _playerState = MutableStateFlow(AMPlayerState())
     private val _sessions = MutableStateFlow<List<SessionInfo>>(emptyList())
+    private val _serverName = MutableStateFlow<String?>(null)
     private val _connectionErrors =
         MutableSharedFlow<Throwable>(replay = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 
@@ -65,6 +66,12 @@ class AMRemoteViewModel(serviceBaseUrl: String) : ViewModel() {
         viewModelScope,
         SharingStarted.Lazily,
         _sessions.value
+    )
+
+    val serverName = _serverName.stateIn(
+        viewModelScope,
+        SharingStarted.Lazily,
+        _serverName.value
     )
 
     private val moshi = Moshi.Builder().build()
@@ -343,6 +350,18 @@ class AMRemoteViewModel(serviceBaseUrl: String) : ViewModel() {
             _sessions.value = sessions
         }.onFailure {
             Log.e("AMRemote", "error getting sessions", it)
+        }
+    }
+
+    suspend fun updateServerInfo() = withContext(Dispatchers.IO) {
+        runCatching {
+            val info = amRemoteService.getServerInfo().await()
+            val machineName = info.machineName?.trim()?.takeIf { it.isNotEmpty() }
+            if (machineName != null) {
+                _serverName.value = machineName
+            }
+        }.onFailure {
+            Log.d("AMRemote", "unable to fetch server info", it)
         }
     }
 

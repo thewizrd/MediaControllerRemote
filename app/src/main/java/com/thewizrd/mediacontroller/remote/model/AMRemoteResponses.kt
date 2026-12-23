@@ -60,3 +60,8 @@ data class SessionInfo(
     val isPlaying: Boolean = false,
     val isSelected: Boolean = false
 )
+
+@JsonClass(generateAdapter = true)
+data class ServerInfoResponse(
+    val machineName: String? = null
+)

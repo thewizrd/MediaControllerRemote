@@ -10,6 +10,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -157,6 +158,8 @@ class AMControllerService : CustomMediaControllerService() {
     private var baseServiceUrl: String? = null
     private var playerState: AMPlayerState? = null
     private var currentSessions: List<SessionInfo> = emptyList()
+    private var routingControllerId: String? = null
+    private var remoteOutputRouter: RemoteOutputRouter? = null
 
     private val moshi = Moshi.Builder().build()
     private val sessionListAdapter by lazy {
@@ -189,6 +192,24 @@ class AMControllerService : CustomMediaControllerService() {
         actionFactory = AMActionFactory()
 
         amRemoteViewModel = createRemoteViewModelLazy()
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            remoteOutputRouter = RemoteOutputRouter(
+                context = applicationContext,
+                mainHandler = mainHandler,
+                onRoutingControllerChanged = { controllerId ->
+                    updateRoutingControllerId(controllerId)
+                },
+                onVolumeChangeRequested = { volume ->
+                    launchWithInitializedViewModel { vm ->
+                        vm.updateVolume(volume / 100f)
+                    }
+                },
+                onStopRequested = {
+                    stopService()
+                }
+            )
+        }
 
         initializeSessionAndPlayer()
         setListener(MediaSessionServiceListener())
@@ -235,6 +256,10 @@ class AMControllerService : CustomMediaControllerService() {
         isConnected = false
         playerState = null
         currentSessions = emptyList()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            remoteOutputRouter?.stop()
+        }
+        updateRoutingControllerId(null)
         mediaSession?.sessionExtras = buildSessionsExtras(emptyList())
     }
 
@@ -335,6 +360,11 @@ class AMControllerService : CustomMediaControllerService() {
         scope.cancel()
         isConnected = false
         playerState = null
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            remoteOutputRouter?.stop()
+            remoteOutputRouter = null
+        }
+        routingControllerId = null
         releaseMediaSession()
         super.onDestroy()
     }
@@ -371,12 +401,32 @@ class AMControllerService : CustomMediaControllerService() {
                 }
 
                 vm.updateSessions()
+                vm.updateServerInfo()
                 vm.startPolling()
+
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    val deviceName = vm.serverName.value
+                        ?.takeIf { it.isNotBlank() }
+                        ?: resolveFallbackDeviceName(baseServiceUrl)
+                    val initialVolume = vm.playerState.value.volumeState?.volume
+                        ?.times(100f)?.roundToInt() ?: 50
+                    withContext(Dispatchers.Main.immediate) {
+                        remoteOutputRouter?.start(deviceName, initialVolume)
+                    }
+                }
 
                 launch(Dispatchers.Main.immediate) {
                     vm.connectionErrors.collectLatest {
                         if (it is IOException) {
                             stopService()
+                        }
+                    }
+                }
+
+                launch(Dispatchers.Main.immediate) {
+                    vm.serverName.collect { name ->
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !name.isNullOrBlank()) {
+                            remoteOutputRouter?.updateDeviceName(name)
                         }
                     }
                 }
@@ -393,6 +443,12 @@ class AMControllerService : CustomMediaControllerService() {
                         val oldState = playerState
 
                         playerState = state
+
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                            state.volumeState?.volume?.let { vol ->
+                                remoteOutputRouter?.updateVolume((vol * 100f).roundToInt())
+                            }
+                        }
 
                         (mediaSession?.player as? MediaPlayer)?.invalidatePlayerState(
                             oldState,
@@ -557,7 +613,17 @@ class AMControllerService : CustomMediaControllerService() {
             return DeviceInfo.Builder(DeviceInfo.PLAYBACK_TYPE_REMOTE)
                 .setMinVolume(0)
                 .setMaxVolume(100)
+                .setRoutingControllerId(routingControllerId)
                 .build()
+        }
+
+        fun invalidateDeviceInfo() {
+            Util.postOrRun(mainHandler) {
+                listeners.queueEvent(Player.EVENT_DEVICE_INFO_CHANGED) {
+                    it.onDeviceInfoChanged(deviceInfo)
+                }
+                listeners.flushEvents()
+            }
         }
 
         override fun getDeviceVolume(): Int {
@@ -1165,6 +1231,19 @@ class AMControllerService : CustomMediaControllerService() {
 
             return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS));
         }
+    }
+
+    private fun updateRoutingControllerId(controllerId: String?) {
+        if (routingControllerId != controllerId) {
+            routingControllerId = controllerId
+            (mediaSession?.player as? MediaPlayer)?.invalidateDeviceInfo()
+        }
+    }
+
+    private fun resolveFallbackDeviceName(serviceUrl: String?): String {
+        val host = serviceUrl?.let { runCatching { Uri.parse(it).host }.getOrNull() }
+            ?.takeIf { it.isNotBlank() }
+        return host ?: getString(R.string.label_remote_pc)
     }
 
     private fun buildSessionsExtras(sessions: List<SessionInfo>): Bundle {
