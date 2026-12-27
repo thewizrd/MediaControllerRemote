@@ -400,6 +400,12 @@ class AMControllerService : CustomMediaControllerService() {
                     return@launch
                 }
 
+                launch(Dispatchers.Main.immediate) {
+                    vm.connectionErrors.collectLatest {
+                        stopService()
+                    }
+                }
+
                 vm.updateSessions()
                 vm.updateServerInfo()
                 vm.startPolling()
@@ -412,14 +418,6 @@ class AMControllerService : CustomMediaControllerService() {
                         ?.times(100f)?.roundToInt() ?: 50
                     withContext(Dispatchers.Main.immediate) {
                         remoteOutputRouter?.start(deviceName, initialVolume)
-                    }
-                }
-
-                launch(Dispatchers.Main.immediate) {
-                    vm.connectionErrors.collectLatest {
-                        if (it is IOException) {
-                            stopService()
-                        }
                     }
                 }
 

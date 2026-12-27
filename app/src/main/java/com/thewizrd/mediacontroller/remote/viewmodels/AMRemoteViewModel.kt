@@ -18,19 +18,22 @@ import com.thewizrd.mediacontroller.remote.model.getKey
 import com.thewizrd.mediacontroller.remote.model.http.createRetrofitBuilder
 import com.thewizrd.mediacontroller.remote.services.AMRemoteService
 import com.thewizrd.mediacontroller.remote.services.createAMRemoteService
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.channels.BufferOverflow
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharedFlow
 import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.cancellable
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.flow
 import kotlinx.coroutines.flow.flowOn
 import kotlinx.coroutines.flow.retryWhen
-import kotlinx.coroutines.flow.shareIn
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
@@ -38,15 +41,66 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.supervisorScope
 import kotlinx.coroutines.withContext
 import okhttp3.OkHttpClient
+import retrofit2.HttpException
 import retrofit2.await
 import retrofit2.create
+import java.io.EOFException
 import java.io.IOException
 import java.net.SocketException
 import java.net.SocketTimeoutException
 import java.util.concurrent.TimeUnit
 
-class AMRemoteViewModel(serviceBaseUrl: String) : ViewModel() {
-    private val amRemoteService: AMRemoteService = createAMRemoteService(serviceBaseUrl)
+class AMRemoteViewModel internal constructor(
+    private val amRemoteService: AMRemoteService,
+    private val eventServiceFactory: () -> AMRemoteService,
+    private val pingService: AMRemoteService,
+    private val ioDispatcher: CoroutineDispatcher = Dispatchers.IO,
+    private val defaultDispatcher: CoroutineDispatcher = Dispatchers.Default,
+    private val heartbeatIntervalMs: Long = HEARTBEAT_INTERVAL_MS,
+    private val heartbeatRetryDelayMs: Long = HEARTBEAT_RETRY_DELAY_MS
+) : ViewModel() {
+    companion object {
+        private const val HEARTBEAT_INTERVAL_MS = 10_000L
+        private const val HEARTBEAT_RETRY_DELAY_MS = 2_000L
+
+        private fun createEventService(serviceBaseUrl: String): AMRemoteService {
+            return createRetrofitBuilder()
+                .baseUrl(serviceBaseUrl)
+                .client(
+                    OkHttpClient.Builder()
+                        .connectTimeout(5, TimeUnit.SECONDS)
+                        .readTimeout(0, TimeUnit.SECONDS) // keep-alive
+                        .retryOnConnectionFailure(false)
+                        .cache(null)
+                        .build()
+                )
+                .build()
+                .create()
+        }
+
+        private fun createPingService(serviceBaseUrl: String): AMRemoteService {
+            return createRetrofitBuilder()
+                .baseUrl(serviceBaseUrl)
+                .client(
+                    OkHttpClient.Builder()
+                        .connectTimeout(5, TimeUnit.SECONDS)
+                        .writeTimeout(5, TimeUnit.SECONDS)
+                        .readTimeout(5, TimeUnit.SECONDS)
+                        .callTimeout(5, TimeUnit.SECONDS)
+                        .retryOnConnectionFailure(false)
+                        .cache(null)
+                        .build()
+                )
+                .build()
+                .create()
+        }
+    }
+
+    constructor(serviceBaseUrl: String) : this(
+        amRemoteService = createAMRemoteService(serviceBaseUrl),
+        eventServiceFactory = { createEventService(serviceBaseUrl) },
+        pingService = createPingService(serviceBaseUrl)
+    )
 
     private val _playerState = MutableStateFlow(AMPlayerState())
     private val _sessions = MutableStateFlow<List<SessionInfo>>(emptyList())
@@ -55,6 +109,7 @@ class AMRemoteViewModel(serviceBaseUrl: String) : ViewModel() {
         MutableSharedFlow<Throwable>(replay = 1, onBufferOverflow = BufferOverflow.DROP_OLDEST)
 
     private var pollerJob: Job? = null
+    private var heartbeatJob: Job? = null
 
     val playerState = _playerState.stateIn(
         viewModelScope,
@@ -104,23 +159,14 @@ class AMRemoteViewModel(serviceBaseUrl: String) : ViewModel() {
     private val amEventFlow = flow {
         supervisorScope {
             runCatching {
-                val amSubService = createRetrofitBuilder()
-                    .baseUrl(serviceBaseUrl)
-                    .client(
-                        OkHttpClient.Builder()
-                            .readTimeout(0, TimeUnit.SECONDS) // keep-alive
-                            .cache(null)
-                            .build()
-                    )
-                    .build()
-                    .create<AMRemoteService>()
-
+                val amSubService = eventServiceFactory()
                 val response = amSubService.subscribeToEvents().await()
 
                 response.use {
                     it.byteStream().bufferedReader().use { reader ->
                         while (coroutineContext.isActive) {
                             val line = reader.readLine()
+                                ?: throw EOFException("Event stream closed by server")
 
                             when {
                                 line.startsWith("data: ") -> {
@@ -141,16 +187,19 @@ class AMRemoteViewModel(serviceBaseUrl: String) : ViewModel() {
                     }
                 }
             }.onFailure {
+                if (it is CancellationException) throw it
                 Log.e("AMRemote", "error getting player state", it)
                 throw it
             }
         }
     }
         .retryWhen { cause, attempt ->
-            if (cause is SocketTimeoutException || cause is SocketException) {
+            if (cause is CancellationException) {
+                false
+            } else if (cause is SocketTimeoutException || cause is SocketException || cause is EOFException) {
                 false
             } else if (cause is IOException && attempt < 2) {
-                delay(1000 * (attempt + 1))
+                delay(1000L * (attempt + 1))
                 true
             } else {
                 false
@@ -158,17 +207,15 @@ class AMRemoteViewModel(serviceBaseUrl: String) : ViewModel() {
         }
         .cancellable()
 
-    val connectionErrors = _connectionErrors.shareIn(
-        viewModelScope,
-        SharingStarted.Lazily
-    )
+    val connectionErrors: SharedFlow<Throwable> = _connectionErrors.asSharedFlow()
 
     fun startPolling() {
         pollerJob?.cancel()
-        pollerJob = viewModelScope.launch(Dispatchers.Default) {
+        pollerJob = viewModelScope.launch(defaultDispatcher) {
             supervisorScope {
-                amEventFlow.flowOn(Dispatchers.IO)
+                amEventFlow.flowOn(ioDispatcher)
                     .catch {
+                        heartbeatJob?.cancel()
                         handleConnectionError(it)
                     }
                     .collect { event ->
@@ -268,10 +315,45 @@ class AMRemoteViewModel(serviceBaseUrl: String) : ViewModel() {
                     }
             }
         }
+        heartbeatJob?.cancel()
+        heartbeatJob = viewModelScope.launch(ioDispatcher) {
+            var consecutiveFailures = 0
+            while (isActive) {
+                delay(if (consecutiveFailures == 0) heartbeatIntervalMs else heartbeatRetryDelayMs)
+
+                val pingResult = runCatching {
+                    pingService.ping().await()
+                }
+
+                if (pingResult.isSuccess) {
+                    consecutiveFailures = 0
+                } else {
+                    val error = pingResult.exceptionOrNull()
+                    if (error is CancellationException) throw error
+
+                    consecutiveFailures++
+                    Log.w("AMRemote", "heartbeat ping failed ($consecutiveFailures)", error)
+
+                    if (consecutiveFailures >= 2) {
+                        val connectionError = when (error) {
+                            is IOException -> error
+                            is HttpException -> error
+                            else -> IOException("Lost connection to remote server", error)
+                        }
+                        pollerJob?.cancel()
+                        handleConnectionError(connectionError)
+                        break
+                    }
+                }
+            }
+        }
     }
 
     fun stopPolling() {
         pollerJob?.cancel()
+        pollerJob = null
+        heartbeatJob?.cancel()
+        heartbeatJob = null
     }
 
     suspend fun updatePlayerState(includeArtwork: Boolean = false) = withContext(Dispatchers.IO) {
@@ -375,7 +457,7 @@ class AMRemoteViewModel(serviceBaseUrl: String) : ViewModel() {
     }
 
     private fun handleConnectionError(ex: Throwable) {
-        if (ex is IOException) {
+        if (ex is IOException || ex is HttpException) {
             _connectionErrors.tryEmit(ex)
         }
     }
