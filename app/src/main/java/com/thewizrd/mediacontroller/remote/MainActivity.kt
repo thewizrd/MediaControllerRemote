@@ -10,19 +10,34 @@ import androidx.activity.viewModels
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.core.splashscreen.SplashScreen.Companion.installSplashScreen
+import androidx.lifecycle.HasDefaultViewModelProviderFactory
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.ViewModelProvider
+import androidx.lifecycle.ViewModelStore
+import androidx.lifecycle.ViewModelStoreOwner
 import androidx.lifecycle.lifecycleScope
+import androidx.lifecycle.repeatOnLifecycle
 import com.thewizrd.mediacontroller.remote.services.background.AMControllerService
+import com.thewizrd.mediacontroller.remote.services.isServiceRunning
 import com.thewizrd.mediacontroller.remote.ui.theme.MediaControllerRemoteTheme
 import com.thewizrd.mediacontroller.remote.ui.views.DiscoveryScreen
 import com.thewizrd.mediacontroller.remote.ui.views.PlayerScreen
 import com.thewizrd.mediacontroller.remote.viewmodels.BaseDiscoveryViewModel
 import com.thewizrd.mediacontroller.remote.viewmodels.DiscoveryState
-import com.thewizrd.mediacontroller.remote.viewmodels.MDnsDiscoveryViewModel
+import com.thewizrd.mediacontroller.remote.viewmodels.NSDDiscoveryViewModel
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.launch
 
 class MainActivity : ComponentActivity() {
-    private val mDnsDiscoveryViewModel: BaseDiscoveryViewModel by viewModels<MDnsDiscoveryViewModel>()
+    private val mDnsDiscoveryViewModel: BaseDiscoveryViewModel by viewModels<NSDDiscoveryViewModel>()
+
+    private val customViewModelStoreOwner =
+        object : ViewModelStoreOwner, HasDefaultViewModelProviderFactory {
+            override val defaultViewModelProviderFactory: ViewModelProvider.Factory
+                get() = this@MainActivity.defaultViewModelProviderFactory
+
+            override val viewModelStore: ViewModelStore = ViewModelStore()
+        }
 
     override fun onCreate(savedInstanceState: Bundle?) {
         installSplashScreen()
@@ -40,7 +55,8 @@ class MainActivity : ComponentActivity() {
                 when (serviceState.discoveryState) {
                     DiscoveryState.DISCOVERED -> {
                         PlayerScreen(
-                            discoveryViewModel = mDnsDiscoveryViewModel
+                            discoveryViewModel = mDnsDiscoveryViewModel,
+                            viewModelStoreOwner = customViewModelStoreOwner
                         )
                     }
 
@@ -55,22 +71,27 @@ class MainActivity : ComponentActivity() {
         }
 
         lifecycleScope.launch {
-            mDnsDiscoveryViewModel.remoteServiceState.collectLatest {
-                if (it.discoveryState == DiscoveryState.DISCOVERED && it.serviceInfo != null) {
-                    AMControllerService.startService(applicationContext, it.serviceInfo)
+            repeatOnLifecycle(Lifecycle.State.STARTED) {
+                mDnsDiscoveryViewModel.remoteServiceState.collectLatest {
+                    if (it.discoveryState == DiscoveryState.DISCOVERED && it.serviceInfo != null) {
+                        AMControllerService.startService(applicationContext, it.serviceInfo)
+                    }
                 }
             }
         }
     }
 
-    override fun onResume() {
-        super.onResume()
+    override fun onStart() {
+        super.onStart()
         mDnsDiscoveryViewModel.init()
     }
 
-    override fun onPause() {
-        super.onPause()
+    override fun onStop() {
+        super.onStop()
         mDnsDiscoveryViewModel.stopDiscovery()
-        AMControllerService.stopServiceIfNeeded(applicationContext)
+        customViewModelStoreOwner.viewModelStore.clear()
+        if (isServiceRunning(AMControllerService::class.java)) {
+            AMControllerService.stopServiceIfNeeded(applicationContext)
+        }
     }
 }

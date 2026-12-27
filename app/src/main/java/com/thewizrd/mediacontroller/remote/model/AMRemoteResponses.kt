@@ -4,6 +4,7 @@ import com.squareup.moshi.JsonClass
 
 @JsonClass(generateAdapter = true)
 data class PlayerStateResponse(
+    val sessionId: String? = null,
     val isPlaying: Boolean,
     val playPauseStopButtonState: String,
     val repeatMode: String,
@@ -12,7 +13,9 @@ data class PlayerStateResponse(
     val artwork: String? = null,
     val trackData: TrackData? = null,
     val skipForwardEnabled: Boolean,
-    val isRadio: Boolean
+    val seekEnabled: Boolean,
+    val isRadio: Boolean,
+    val volumeState: VolumeState? = null
 )
 
 @JsonClass(generateAdapter = true)
@@ -40,5 +43,25 @@ data class ArtworkResponse(
 @JsonClass(generateAdapter = true)
 data class EventMessage(
     val eventType: String,
-    val payload: PlayerStateResponse
+    val payload: Any
+)
+
+@JsonClass(generateAdapter = true)
+data class VolumeState(
+    val volume: Float,
+    val isMuted: Boolean
+)
+
+@JsonClass(generateAdapter = true)
+data class SessionInfo(
+    val key: String,
+    val displayName: String,
+    val isActive: Boolean = false,
+    val isPlaying: Boolean = false,
+    val isSelected: Boolean = false
+)
+
+@JsonClass(generateAdapter = true)
+data class ServerInfoResponse(
+    val machineName: String? = null
 )

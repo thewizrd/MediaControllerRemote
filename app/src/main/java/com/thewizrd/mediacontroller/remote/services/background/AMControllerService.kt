@@ -10,6 +10,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.pm.ServiceInfo
+import android.net.Uri
 import android.os.Build
 import android.os.Bundle
 import android.os.Handler
@@ -22,7 +23,7 @@ import androidx.core.app.ServiceCompat
 import androidx.core.graphics.drawable.IconCompat
 import androidx.lifecycle.viewmodel.initializer
 import androidx.lifecycle.viewmodel.viewModelFactory
-import androidx.media3.common.C
+import androidx.media3.common.DeviceInfo
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.Player.Commands
@@ -38,12 +39,17 @@ import androidx.media3.session.SessionCommand
 import androidx.media3.session.SessionResult
 import com.google.common.util.concurrent.Futures
 import com.google.common.util.concurrent.ListenableFuture
+import com.squareup.moshi.Moshi
+import com.squareup.moshi.Types
+import com.thewizrd.mediacontroller.remote.BuildConfig
 import com.thewizrd.mediacontroller.remote.MainActivity
 import com.thewizrd.mediacontroller.remote.R
 import com.thewizrd.mediacontroller.remote.media.BaseRemotePlayer
 import com.thewizrd.mediacontroller.remote.media.RemoteTimeline
+import com.thewizrd.mediacontroller.remote.media.createPositionInfo
 import com.thewizrd.mediacontroller.remote.model.AppleMusicControlButtons
 import com.thewizrd.mediacontroller.remote.model.MediaPlaybackAutoRepeatMode
+import com.thewizrd.mediacontroller.remote.model.SessionInfo
 import com.thewizrd.mediacontroller.remote.model.getKey
 import com.thewizrd.mediacontroller.remote.preferences.PREFKEY_LASTSERVICEADDRESS
 import com.thewizrd.mediacontroller.remote.preferences.dataStore
@@ -54,14 +60,15 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
-import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.collectLatest
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
-import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.IOException
 import java.util.concurrent.TimeUnit
+import kotlin.math.roundToInt
 import androidx.media3.session.R as mediaSessionRes
 import androidx.media3.ui.R as mediaUiRes
 
@@ -80,8 +87,11 @@ class AMControllerService : CustomMediaControllerService() {
             "MediaController.Remote.action.STOP_SERVICE_IF_NEEDED"
         private const val ACTION_TOGGLE_SHUFFLE = "MediaController.Remote.action.TOGGLE_SHUFFLE"
         private const val ACTION_TOGGLE_REPEAT = "MediaController.Remote.action.TOGGLE_REPEAT"
+        const val ACTION_SELECT_SESSION = "MediaController.Remote.action.SELECT_SESSION"
 
         private const val EXTRA_SERVICE_URL = "MediaController.Remote.extra.SERVICE_URL"
+        const val EXTRA_SESSION_ID = "MediaController.Remote.extra.SESSION_ID"
+        const val EXTRA_SESSIONS_JSON = "MediaController.Remote.extra.SESSIONS_JSON"
 
         private const val SESSION_CMD_TOGGLE_SHUFFLE_ON = "${ACTION_TOGGLE_SHUFFLE}-${false}"
         private const val SESSION_CMD_TOGGLE_SHUFFLE_OFF = "${ACTION_TOGGLE_SHUFFLE}-${true}"
@@ -112,10 +122,18 @@ class AMControllerService : CustomMediaControllerService() {
         }
 
         fun stopServiceIfNeeded(context: Context) {
-            context.startService(
-                Intent(context.applicationContext, AMControllerService::class.java)
-                    .setAction(ACTION_STOP_SERVICE_IF_NEEDED)
-            )
+            runCatching {
+                context.startService(
+                    Intent(context.applicationContext, AMControllerService::class.java)
+                        .setAction(ACTION_STOP_SERVICE_IF_NEEDED)
+                )
+            }.onFailure { e ->
+                if (e is IllegalStateException) {
+                    Log.w("AMController", "Unable to send stopServiceIfNeeded in background", e)
+                } else {
+                    throw e
+                }
+            }
         }
 
         fun requestAction(context: Context, action: String) {
@@ -137,13 +155,23 @@ class AMControllerService : CustomMediaControllerService() {
     private lateinit var mainHandler: Handler
 
     private var mediaSession: MediaSession? = null
-    private lateinit var baseServiceUrl: String
+    private var baseServiceUrl: String? = null
     private var playerState: AMPlayerState? = null
+    private var currentSessions: List<SessionInfo> = emptyList()
+    private var routingControllerId: String? = null
+    private var remoteOutputRouter: RemoteOutputRouter? = null
+
+    private val moshi = Moshi.Builder().build()
+    private val sessionListAdapter by lazy {
+        val type = Types.newParameterizedType(List::class.java, SessionInfo::class.java)
+        moshi.adapter<List<SessionInfo>>(type).lenient()
+    }
 
     private lateinit var amRemoteViewModel: Lazy<AMRemoteViewModel>
 
     private var startedByUser = false
     private var isConnected = false
+    private var remoteConnectionJob: Job? = null
     private var progressJob: Job? = null
 
     override fun onCreate() {
@@ -163,18 +191,76 @@ class AMControllerService : CustomMediaControllerService() {
             }
         actionFactory = AMActionFactory()
 
-        amRemoteViewModel = viewModels<AMRemoteViewModel>(
+        amRemoteViewModel = createRemoteViewModelLazy()
+
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            remoteOutputRouter = RemoteOutputRouter(
+                context = applicationContext,
+                mainHandler = mainHandler,
+                onRoutingControllerChanged = { controllerId ->
+                    updateRoutingControllerId(controllerId)
+                },
+                onVolumeChangeRequested = { volume ->
+                    launchWithInitializedViewModel { vm ->
+                        vm.updateVolume(volume / 100f)
+                    }
+                },
+                onStopRequested = {
+                    stopService()
+                }
+            )
+        }
+
+        initializeSessionAndPlayer()
+        setListener(MediaSessionServiceListener())
+    }
+
+    private fun createRemoteViewModelLazy(): Lazy<AMRemoteViewModel> {
+        return viewModels<AMRemoteViewModel>(
             factoryProducer = {
                 viewModelFactory {
                     initializer {
-                        AMRemoteViewModel(baseServiceUrl)
+                        val url = checkNotNull(baseServiceUrl) {
+                            "baseServiceUrl must be initialized before creating AMRemoteViewModel"
+                        }
+                        AMRemoteViewModel(url)
                     }
                 }
             }
         )
+    }
 
-        initializeSessionAndPlayer()
-        setListener(MediaSessionServiceListener())
+    private inline fun launchWithInitializedViewModel(
+        crossinline block: suspend (AMRemoteViewModel) -> Unit
+    ) {
+        val vm = if (amRemoteViewModel.isInitialized()) {
+            amRemoteViewModel.value
+        } else {
+            return
+        }
+        scope.launch {
+            block(vm)
+        }
+    }
+
+    private fun resetRemoteConnection() {
+        remoteConnectionJob?.cancel()
+        remoteConnectionJob = null
+        progressJob?.cancel()
+        progressJob = null
+        if (amRemoteViewModel.isInitialized()) {
+            amRemoteViewModel.value.stopPolling()
+        }
+        viewModelStore.clear()
+        amRemoteViewModel = createRemoteViewModelLazy()
+        isConnected = false
+        playerState = null
+        currentSessions = emptyList()
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            remoteOutputRouter?.stop()
+        }
+        updateRoutingControllerId(null)
+        mediaSession?.sessionExtras = buildSessionsExtras(emptyList())
     }
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
@@ -184,48 +270,44 @@ class AMControllerService : CustomMediaControllerService() {
             ACTION_START_SERVICE -> {
                 startedByUser = true
                 intent.getStringExtra(EXTRA_SERVICE_URL)?.let { url ->
-                    baseServiceUrl = url
+                    initializeSessionAndPlayer()
+                    if (url != baseServiceUrl) {
+                        if (isConnected || amRemoteViewModel.isInitialized()) {
+                            resetRemoteConnection()
+                        }
+                        baseServiceUrl = url
+                    }
                     initializeAMRemote()
                 } ?: stopService()
             }
 
             ACTION_PLAY_PAUSE_STOP -> {
-                scope.launch {
-                    if (amRemoteViewModel.isInitialized()) {
-                        amRemoteViewModel.value.sendCommand(AppleMusicControlButtons.PLAYPAUSESTOP)
-                    }
+                launchWithInitializedViewModel { vm ->
+                    vm.sendCommand(AppleMusicControlButtons.PLAYPAUSESTOP)
                 }
             }
 
             ACTION_SKIP_BACK -> {
-                scope.launch {
-                    if (amRemoteViewModel.isInitialized()) {
-                        amRemoteViewModel.value.sendCommand(AppleMusicControlButtons.SKIPBACK)
-                    }
+                launchWithInitializedViewModel { vm ->
+                    vm.sendCommand(AppleMusicControlButtons.SKIPBACK)
                 }
             }
 
             ACTION_SKIP_FORWARD -> {
-                scope.launch {
-                    if (amRemoteViewModel.isInitialized()) {
-                        amRemoteViewModel.value.sendCommand(AppleMusicControlButtons.SKIPFORWARD)
-                    }
+                launchWithInitializedViewModel { vm ->
+                    vm.sendCommand(AppleMusicControlButtons.SKIPFORWARD)
                 }
             }
 
             ACTION_TOGGLE_SHUFFLE -> {
-                scope.launch {
-                    if (amRemoteViewModel.isInitialized()) {
-                        amRemoteViewModel.value.sendCommand(AppleMusicControlButtons.SHUFFLE)
-                    }
+                launchWithInitializedViewModel { vm ->
+                    vm.sendCommand(AppleMusicControlButtons.SHUFFLE)
                 }
             }
 
             ACTION_TOGGLE_REPEAT -> {
-                scope.launch {
-                    if (amRemoteViewModel.isInitialized()) {
-                        amRemoteViewModel.value.sendCommand(AppleMusicControlButtons.REPEAT)
-                    }
+                launchWithInitializedViewModel { vm ->
+                    vm.sendCommand(AppleMusicControlButtons.REPEAT)
                 }
             }
 
@@ -234,11 +316,8 @@ class AMControllerService : CustomMediaControllerService() {
             }
 
             ACTION_STOP_SERVICE_IF_NEEDED -> {
-                mediaSession?.let {
-                    if (shouldStopForeground(it)) {
-                        stopService()
-                    }
-                } ?: {
+                val session = mediaSession
+                if (session == null || shouldStopForeground(session)) {
                     stopService()
                 }
             }
@@ -248,12 +327,16 @@ class AMControllerService : CustomMediaControllerService() {
     }
 
     fun stopService() {
-        startedByUser = false
-        ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
-        stopSelf()
+        Util.postOrRun(mainHandler) {
+            startedByUser = false
+            resetRemoteConnection()
+            baseServiceUrl = null
+            ServiceCompat.stopForeground(this, ServiceCompat.STOP_FOREGROUND_REMOVE)
+            stopSelf()
 
-        // Release media session
-        releaseMediaSession()
+            // Release media session
+            releaseMediaSession()
+        }
     }
 
     private fun releaseMediaSession() {
@@ -263,7 +346,11 @@ class AMControllerService : CustomMediaControllerService() {
     }
 
     override fun onDestroy() {
-        Log.d("AMController", "onDestroy")
+        if (BuildConfig.DEBUG) {
+            Log.d("AMController", "onDestroy")
+        }
+        remoteConnectionJob?.cancel()
+        remoteConnectionJob = null
         runCatching {
             if (amRemoteViewModel.isInitialized()) {
                 amRemoteViewModel.value.stopPolling()
@@ -272,6 +359,12 @@ class AMControllerService : CustomMediaControllerService() {
         progressJob?.cancel()
         scope.cancel()
         isConnected = false
+        playerState = null
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+            remoteOutputRouter?.stop()
+            remoteOutputRouter = null
+        }
+        routingControllerId = null
         releaseMediaSession()
         super.onDestroy()
     }
@@ -289,29 +382,72 @@ class AMControllerService : CustomMediaControllerService() {
     }
 
     private fun initializeAMRemote() {
-        if (!isConnected) {
-            scope.launch {
-                val vm = amRemoteViewModel.value
+        if (!isConnected && baseServiceUrl != null) {
+            isConnected = true
+            remoteConnectionJob?.cancel()
+            remoteConnectionJob = scope.launch {
+                val vm = withContext(Dispatchers.Main.immediate) {
+                    amRemoteViewModel.value
+                }
 
-                vm.updatePlayerState(true)
+                val initialResult = vm.updatePlayerState(true)
+                ensureActive()
+
+                if (initialResult.isFailure) {
+                    withContext(Dispatchers.Main.immediate) {
+                        stopService()
+                    }
+                    return@launch
+                }
+
+                launch(Dispatchers.Main.immediate) {
+                    vm.connectionErrors.collectLatest {
+                        stopService()
+                    }
+                }
+
+                vm.updateSessions()
+                vm.updateServerInfo()
                 vm.startPolling()
 
-                scope.launch {
-                    vm.connectionErrors.collectLatest {
-                        if (it is IOException) {
-                            isConnected = false
-                            stopService()
+                if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                    val deviceName = vm.serverName.value
+                        ?.takeIf { it.isNotBlank() }
+                        ?: resolveFallbackDeviceName(baseServiceUrl)
+                    val initialVolume = vm.playerState.value.volumeState?.volume
+                        ?.times(100f)?.roundToInt() ?: 50
+                    withContext(Dispatchers.Main.immediate) {
+                        remoteOutputRouter?.start(deviceName, initialVolume)
+                    }
+                }
+
+                launch(Dispatchers.Main.immediate) {
+                    vm.serverName.collect { name ->
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R && !name.isNullOrBlank()) {
+                            remoteOutputRouter?.updateDeviceName(name)
                         }
                     }
                 }
 
-                scope.launch {
+                launch(Dispatchers.Main.immediate) {
+                    vm.sessions.collect { sessions ->
+                        currentSessions = sessions
+                        mediaSession?.sessionExtras = buildSessionsExtras(sessions)
+                    }
+                }
+
+                launch(Dispatchers.Main.immediate) {
                     vm.playerState.collect { state ->
                         val oldState = playerState
 
                         playerState = state
 
-                        resetPlayerPositionJob()
+                        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                            state.volumeState?.volume?.let { vol ->
+                                remoteOutputRouter?.updateVolume((vol * 100f).roundToInt())
+                            }
+                        }
+
                         (mediaSession?.player as? MediaPlayer)?.invalidatePlayerState(
                             oldState,
                             state
@@ -319,20 +455,24 @@ class AMControllerService : CustomMediaControllerService() {
                     }
                 }
             }
-
-            isConnected = true
         }
     }
 
     override fun onGetSession(controllerInfo: MediaSession.ControllerInfo): MediaSession? {
-        scope.launch {
-            val url = applicationContext.dataStore.data.map {
-                it[PREFKEY_LASTSERVICEADDRESS]
-            }.first()
+        if (!isConnected && baseServiceUrl == null) {
+            scope.launch {
+                val url = applicationContext.dataStore.data.map {
+                    it[PREFKEY_LASTSERVICEADDRESS]
+                }.first()
 
-            if (url != null) {
-                baseServiceUrl = url
-                initializeAMRemote()
+                if (url != null) {
+                    withContext(Dispatchers.Main.immediate) {
+                        if (!isConnected && baseServiceUrl == null) {
+                            baseServiceUrl = url
+                            initializeAMRemote()
+                        }
+                    }
+                }
             }
         }
 
@@ -340,11 +480,8 @@ class AMControllerService : CustomMediaControllerService() {
     }
 
     override fun onTaskRemoved(rootIntent: Intent?) {
-        mediaSession?.player?.let { player ->
-            if (!player.playWhenReady || player.mediaItemCount == 0) {
-                stopService()
-            }
-        } ?: {
+        val player = mediaSession?.player
+        if (player == null || !player.playWhenReady || player.mediaItemCount == 0) {
             stopService()
         }
     }
@@ -372,6 +509,18 @@ class AMControllerService : CustomMediaControllerService() {
                 .add(Player.COMMAND_GET_TIMELINE)
                 .add(Player.COMMAND_GET_CURRENT_MEDIA_ITEM)
                 .add(Player.COMMAND_RELEASE)
+                .add(Player.COMMAND_GET_DEVICE_VOLUME)
+                .add(Player.COMMAND_SET_DEVICE_VOLUME)
+                .add(Player.COMMAND_SET_DEVICE_VOLUME_WITH_FLAGS)
+                .add(Player.COMMAND_GET_VOLUME)
+                .add(Player.COMMAND_SET_VOLUME)
+                .add(Player.COMMAND_ADJUST_DEVICE_VOLUME)
+                .add(Player.COMMAND_ADJUST_DEVICE_VOLUME_WITH_FLAGS)
+                .apply {
+                    if (playerState?.seekEnabled == true) {
+                        add(Player.COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM)
+                    }
+                }
                 .build()
         }
 
@@ -383,10 +532,11 @@ class AMControllerService : CustomMediaControllerService() {
             }
         }
 
+        override fun isLoading(): Boolean = playerState == null
+
         override fun setPlayWhenReady(playWhenReady: Boolean) {
-            scope.launch {
-                val result =
-                    amRemoteViewModel.value.sendCommand(AppleMusicControlButtons.PLAYPAUSESTOP)
+            launchWithInitializedViewModel { vm ->
+                val result = vm.sendCommand(AppleMusicControlButtons.PLAYPAUSESTOP)
 
                 if (result.isSuccess && !playWhenReady) {
                     progressJob?.cancel()
@@ -397,8 +547,8 @@ class AMControllerService : CustomMediaControllerService() {
         override fun getPlayWhenReady(): Boolean = playerState?.isPlaying == true
 
         override fun setRepeatMode(repeatMode: Int) {
-            scope.launch {
-                amRemoteViewModel.value.sendCommand(AppleMusicControlButtons.REPEAT)
+            launchWithInitializedViewModel { vm ->
+                vm.sendCommand(AppleMusicControlButtons.REPEAT)
             }
         }
 
@@ -411,8 +561,8 @@ class AMControllerService : CustomMediaControllerService() {
         }
 
         override fun setShuffleModeEnabled(shuffleModeEnabled: Boolean) {
-            scope.launch {
-                amRemoteViewModel.value.sendCommand(AppleMusicControlButtons.SHUFFLE)
+            launchWithInitializedViewModel { vm ->
+                vm.sendCommand(AppleMusicControlButtons.SHUFFLE)
             }
         }
 
@@ -424,21 +574,111 @@ class AMControllerService : CustomMediaControllerService() {
             seekCommand: Int,
             isRepeatingCurrentItem: Boolean
         ) {
-            scope.launch {
+            launchWithInitializedViewModel { vm ->
                 when (seekCommand) {
                     COMMAND_SEEK_TO_NEXT_MEDIA_ITEM,
                     COMMAND_SEEK_TO_NEXT -> {
-                        amRemoteViewModel.value.sendCommand(AppleMusicControlButtons.SKIPFORWARD)
+                        vm.sendCommand(AppleMusicControlButtons.SKIPFORWARD)
                     }
 
                     COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM,
                     COMMAND_SEEK_TO_PREVIOUS -> {
-                        amRemoteViewModel.value.sendCommand(AppleMusicControlButtons.SKIPBACK)
+                        vm.sendCommand(AppleMusicControlButtons.SKIPBACK)
+                    }
+
+                    COMMAND_SEEK_IN_CURRENT_MEDIA_ITEM -> {
+                        vm.updatePlaybackPosition(
+                            positionMs.toDouble().div(1000)
+                        )
                     }
 
                     else -> {}
                 }
             }
+        }
+
+        override fun getVolume(): Float {
+            return playerState?.volumeState?.volume ?: super.getVolume()
+        }
+
+        override fun setVolume(volume: Float) {
+            launchWithInitializedViewModel { vm ->
+                vm.updateVolume(volume)
+            }
+        }
+
+        override fun getDeviceInfo(): DeviceInfo {
+            return DeviceInfo.Builder(DeviceInfo.PLAYBACK_TYPE_REMOTE)
+                .setMinVolume(0)
+                .setMaxVolume(100)
+                .setRoutingControllerId(routingControllerId)
+                .build()
+        }
+
+        fun invalidateDeviceInfo() {
+            Util.postOrRun(mainHandler) {
+                listeners.queueEvent(Player.EVENT_DEVICE_INFO_CHANGED) {
+                    it.onDeviceInfoChanged(deviceInfo)
+                }
+                listeners.flushEvents()
+            }
+        }
+
+        override fun getDeviceVolume(): Int {
+            return playerState?.volumeState?.volume?.times(100)?.roundToInt()
+                ?: super.getDeviceVolume()
+        }
+
+        @Deprecated("Deprecated in Java")
+        override fun setDeviceVolume(volume: Int) {
+            launchWithInitializedViewModel { vm ->
+                vm.updateVolume(volume / 100f)
+            }
+        }
+
+        override fun setDeviceVolume(volume: Int, flags: Int) {
+            deviceVolume = volume
+        }
+
+        override fun isDeviceMuted(): Boolean {
+            return playerState?.volumeState?.isMuted ?: super.isDeviceMuted()
+        }
+
+        @Deprecated("Deprecated in Java")
+        override fun setDeviceMuted(muted: Boolean) {
+            launchWithInitializedViewModel { vm ->
+                vm.setMute(muted)
+            }
+        }
+
+        override fun setDeviceMuted(muted: Boolean, flags: Int) {
+            isDeviceMuted = muted
+        }
+
+        @Deprecated("Deprecated in Java", ReplaceWith("increaseDeviceVolume(0)"))
+        override fun increaseDeviceVolume() {
+            volume = ((volume * 100f).roundToInt() + 5).coerceIn(0, 100) / 100f
+        }
+
+        override fun increaseDeviceVolume(flags: Int) {
+            increaseDeviceVolume()
+        }
+
+        @Deprecated("Deprecated in Java", ReplaceWith("decreaseDeviceVolume(0)"))
+        override fun decreaseDeviceVolume() {
+            volume = ((volume * 100f).roundToInt() - 5).coerceIn(0, 100) / 100f
+        }
+
+        override fun decreaseDeviceVolume(flags: Int) {
+            decreaseDeviceVolume()
+        }
+
+        override fun mute() {
+            isDeviceMuted = true
+        }
+
+        override fun unmute() {
+            isDeviceMuted = false
         }
 
         override fun stop() {
@@ -461,6 +701,14 @@ class AMControllerService : CustomMediaControllerService() {
                         playerState?.artwork?.artworkBytes,
                         MediaMetadata.PICTURE_TYPE_FRONT_COVER
                     )
+                    .setDurationMs(duration)
+                    .setMediaType(
+                        if (playerState?.isRadio == true) {
+                            MediaMetadata.MEDIA_TYPE_RADIO_STATION
+                        } else {
+                            MediaMetadata.MEDIA_TYPE_MUSIC
+                        }
+                    )
                     .build()
             } ?: MediaMetadata.EMPTY
         }
@@ -475,16 +723,46 @@ class AMControllerService : CustomMediaControllerService() {
             return playerState?.trackData?.duration?.toLong()
                 ?.takeIf { it >= 0 }
                 ?.let { TimeUnit.SECONDS.toMillis(it) }
-                ?: C.TIME_UNSET
+                ?: 0L
         }
 
+        private var positionSupplier: (() -> Long)? = null
+
         override fun getCurrentPosition(): Long {
+            return contentPosition
+        }
+
+        override fun getContentPosition(): Long {
+            return if (isPlaying) {
+                if (positionSupplier == null) {
+                    val startTimeMs = System.currentTimeMillis()
+                    positionSupplier = {
+                        val currentTimeMs = System.currentTimeMillis()
+                        getPositionMs() + (currentTimeMs - startTimeMs) + 2000
+                    }
+                }
+                positionSupplier!!.invoke()
+            } else {
+                positionSupplier = null
+                getPositionMs()
+            }
+        }
+
+        private fun getPositionMs(): Long {
             return playerState?.trackData?.progress?.times(1000)?.toLong() ?: 0
         }
 
         fun invalidatePlayerState(oldState: AMPlayerState?, newState: AMPlayerState) {
-            mainHandler.post {
-                if (newState.trackData?.getKey() != oldState?.trackData?.getKey() || newState.artwork != oldState?.artwork) {
+            Util.postOrRun(mainHandler) {
+                if (oldState == null) {
+                    listeners.queueEvent(Player.EVENT_IS_LOADING_CHANGED) {
+                        it.onIsLoadingChanged(isLoading)
+                    }
+                }
+                if (newState.trackData?.getKey() != oldState?.trackData?.getKey() ||
+                    newState.artwork != oldState?.artwork ||
+                    newState.trackData?.duration != oldState?.trackData?.duration
+                ) {
                     listeners.queueEvent(
                         Player.EVENT_MEDIA_METADATA_CHANGED,
                     ) {
@@ -495,6 +773,8 @@ class AMControllerService : CustomMediaControllerService() {
                     ) {
                         it.onTimelineChanged(currentTimeline, TIMELINE_CHANGE_REASON_SOURCE_UPDATE)
                     }
+
+                    positionSupplier = null
                 }
                 if (newState.isPlaying != oldState?.isPlaying) {
                     /*
@@ -516,6 +796,8 @@ class AMControllerService : CustomMediaControllerService() {
                         it.onPlayWhenReadyChanged(playWhenReady, PLAY_WHEN_READY_CHANGE_REASON_REMOTE)
                     }
                      */
+
+                    positionSupplier = null
                 }
                 if (newState.repeatMode != oldState?.repeatMode) {
                     listeners.queueEvent(
@@ -553,27 +835,30 @@ class AMControllerService : CustomMediaControllerService() {
                         )
                     )
                 }
-                listeners.flushEvents()
-            }
-        }
-    }
-
-    private fun resetPlayerPositionJob() {
-        mainHandler.post {
-            progressJob?.cancel()
-            if (playerState?.isPlaying == true) {
-                progressJob = scope.launch {
-                    while (isActive) {
-                        delay(1000)
-                        if (isActive) {
-                            playerState = playerState?.copy(
-                                trackData = playerState?.trackData?.copy(
-                                    progress = playerState?.trackData?.progress?.plus(1) ?: 0
-                                )
-                            )
-                        }
+                if (newState.volumeState != oldState?.volumeState) {
+                    listeners.queueEvent(Player.EVENT_DEVICE_VOLUME_CHANGED) {
+                        it.onDeviceVolumeChanged(deviceVolume, isDeviceMuted)
+                    }
+                    listeners.queueEvent(Player.EVENT_VOLUME_CHANGED) {
+                        it.onVolumeChanged(volume)
                     }
                 }
+                if (newState.trackData != null && newState.trackData.progress != oldState?.trackData?.progress) {
+                    listeners.queueEvent(Player.EVENT_POSITION_DISCONTINUITY) {
+                        it.onPositionDiscontinuity(
+                            createPositionInfo(
+                                positionMs = oldState?.trackData?.progress?.times(
+                                    1000
+                                )?.toLong(), player = this
+                            ),
+                            createPositionInfo(player = this),
+                            Player.DISCONTINUITY_REASON_SEEK
+                        )
+                    }
+
+                    positionSupplier = null
+                }
+                listeners.flushEvents()
             }
         }
     }
@@ -679,8 +964,7 @@ class AMControllerService : CustomMediaControllerService() {
         Util.postOrRun(mainHandler) {
             if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.LOLLIPOP) {
                 // MediaNotificationManager: Call Notification.MediaStyle#setMediaSession() indirectly.
-                val fwkToken =
-                    session.sessionCompatToken.token as? android.media.session.MediaSession.Token
+                val fwkToken = session.platformToken as? android.media.session.MediaSession.Token
                 if (fwkToken != null) {
                     mediaNotification.notification.extras.putParcelable(
                         Notification.EXTRA_MEDIA_SESSION,
@@ -721,7 +1005,7 @@ class AMControllerService : CustomMediaControllerService() {
             command: Int
         ): NotificationCompat.Action {
             return NotificationCompat.Action(
-                icon, title, createMediaActionPendingIntent(mediaSession, command.toLong())
+                icon, title, createMediaActionPendingIntent(mediaSession, command)
             )
         }
 
@@ -746,16 +1030,16 @@ class AMControllerService : CustomMediaControllerService() {
                     getActionPendingIntent(it.customAction)
                 } ?: createMediaActionPendingIntent(
                     mediaSession,
-                    customCommandButton.playerCommand.toLong()
+                    customCommandButton.playerCommand
                 )
             )
         }
 
         override fun createMediaActionPendingIntent(
             mediaSession: MediaSession,
-            command: Long
+            command: Int
         ): PendingIntent {
-            return when (command.toInt()) {
+            return when (command) {
                 Player.COMMAND_SEEK_TO_PREVIOUS,
                 Player.COMMAND_SEEK_TO_PREVIOUS_MEDIA_ITEM -> {
                     getActionPendingIntent(ACTION_SKIP_BACK)
@@ -862,21 +1146,30 @@ class AMControllerService : CustomMediaControllerService() {
     }
 
     private inner class AMMediaSessionCallback : MediaSession.Callback {
-        override fun onConnect(
+        override fun onConnectAsync(
             session: MediaSession,
             controller: MediaSession.ControllerInfo
-        ): MediaSession.ConnectionResult {
-            val connectionResult = super.onConnect(session, controller)
+        ): ListenableFuture<MediaSession.ConnectionResult> {
+            val connectionResult =
+                MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller).build()
             val availableSessionCommands = connectionResult.availableSessionCommands.buildUpon()
-                .add(SessionCommand(SESSION_CMD_TOGGLE_SHUFFLE_OFF, Bundle.EMPTY))
-                .add(SessionCommand(SESSION_CMD_TOGGLE_SHUFFLE_ON, Bundle.EMPTY))
-                .add(SessionCommand(SESSION_CMD_TOGGLE_REPEAT_OFF, Bundle.EMPTY))
-                .add(SessionCommand(SESSION_CMD_TOGGLE_REPEAT_ONE, Bundle.EMPTY))
-                .add(SessionCommand(SESSION_CMD_TOGGLE_REPEAT_ALL, Bundle.EMPTY))
+                .apply {
+                    if (controller.isTrusted) {
+                        add(SessionCommand(SESSION_CMD_TOGGLE_SHUFFLE_OFF, Bundle.EMPTY))
+                        add(SessionCommand(SESSION_CMD_TOGGLE_SHUFFLE_ON, Bundle.EMPTY))
+                        add(SessionCommand(SESSION_CMD_TOGGLE_REPEAT_OFF, Bundle.EMPTY))
+                        add(SessionCommand(SESSION_CMD_TOGGLE_REPEAT_ONE, Bundle.EMPTY))
+                        add(SessionCommand(SESSION_CMD_TOGGLE_REPEAT_ALL, Bundle.EMPTY))
+                        add(SessionCommand(ACTION_SELECT_SESSION, Bundle.EMPTY))
+                    }
+                }
+                .build()
 
-            return MediaSession.ConnectionResult.accept(
-                availableSessionCommands.build(),
-                connectionResult.availablePlayerCommands
+            return Futures.immediateFuture(
+                MediaSession.ConnectionResult.AcceptedResultBuilder(session, controller)
+                    .setAvailableSessionCommands(availableSessionCommands)
+                    .setSessionExtras(buildSessionsExtras(currentSessions))
+                    .build()
             )
         }
 
@@ -885,8 +1178,9 @@ class AMControllerService : CustomMediaControllerService() {
             controller: MediaSession.ControllerInfo
         ) {
             super.onPostConnect(session, controller)
-            // Let the controller know about the custom layout right after it connected.
+            // Let the controller know about the custom layout and available sessions right after it connected.
             session.setCustomLayout(controller, getCustomCommands())
+            session.setSessionExtras(controller, buildSessionsExtras(currentSessions))
         }
 
         override fun onCustomCommand(
@@ -898,6 +1192,16 @@ class AMControllerService : CustomMediaControllerService() {
             val player = session.player
 
             when {
+                customCommand.customAction == ACTION_SELECT_SESSION -> {
+                    val sessionId = args.getString(EXTRA_SESSION_ID)
+                        ?: customCommand.customExtras.getString(EXTRA_SESSION_ID)
+                    if (!sessionId.isNullOrBlank()) {
+                        launchWithInitializedViewModel { vm ->
+                            vm.setActiveSession(sessionId)
+                        }
+                    }
+                }
+
                 customCommand.customAction.startsWith(ACTION_TOGGLE_SHUFFLE) -> {
                     val newState = player.shuffleModeEnabled.not()
                     player.shuffleModeEnabled = newState
@@ -924,6 +1228,26 @@ class AMControllerService : CustomMediaControllerService() {
             }
 
             return Futures.immediateFuture(SessionResult(SessionResult.RESULT_SUCCESS));
+        }
+    }
+
+    private fun updateRoutingControllerId(controllerId: String?) {
+        if (routingControllerId != controllerId) {
+            routingControllerId = controllerId
+            (mediaSession?.player as? MediaPlayer)?.invalidateDeviceInfo()
+        }
+    }
+
+    private fun resolveFallbackDeviceName(serviceUrl: String?): String {
+        val host = serviceUrl?.let { runCatching { Uri.parse(it).host }.getOrNull() }
+            ?.takeIf { it.isNotBlank() }
+        return host ?: getString(R.string.label_remote_pc)
+    }
+
+    private fun buildSessionsExtras(sessions: List<SessionInfo>): Bundle {
+        val json = runCatching { sessionListAdapter.toJson(sessions) }.getOrNull().orEmpty()
+        return Bundle().apply {
+            putString(EXTRA_SESSIONS_JSON, json)
         }
     }
 

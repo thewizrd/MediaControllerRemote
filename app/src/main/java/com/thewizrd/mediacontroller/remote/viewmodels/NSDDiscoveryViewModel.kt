@@ -1,89 +1,194 @@
 package com.thewizrd.mediacontroller.remote.viewmodels
 
+import android.annotation.SuppressLint
 import android.app.Application
 import android.content.Context
+import android.net.nsd.DiscoveryRequest
 import android.net.nsd.NsdManager
 import android.net.nsd.NsdServiceInfo
 import android.os.Build
+import android.os.ext.SdkExtensions
 import android.util.Log
 import androidx.annotation.RequiresApi
 import androidx.lifecycle.viewModelScope
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.CoroutineDispatcher
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import java.util.concurrent.ExecutorService
 import java.util.concurrent.Executors
 
-class NSDDiscoveryViewModel(app: Application) : BaseDiscoveryViewModel(app),
+open class NSDDiscoveryViewModel internal constructor(
+    app: Application,
+    private val ioDispatcher: CoroutineDispatcher,
+    private val nsdExecutor: ExecutorService,
+    private val sdkIntProvider: () -> Int,
+    private val extensionVersionProvider: () -> Int
+) : BaseDiscoveryViewModel(app),
     NsdManager.DiscoveryListener,
     NsdManager.ResolveListener {
     companion object {
         const val TAG = "NSDDiscovery"
     }
 
-    private val nsdManager: NsdManager
+    constructor(app: Application) : this(
+        app = app,
+        ioDispatcher = Dispatchers.IO,
+        nsdExecutor = Executors.newSingleThreadExecutor(),
+        sdkIntProvider = { Build.VERSION.SDK_INT },
+        extensionVersionProvider = {
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) {
+                SdkExtensions.getExtensionVersion(Build.VERSION_CODES.TIRAMISU)
+            } else {
+                0
+            }
+        }
+    )
 
-    init {
-        nsdManager = app.getSystemService(Context.NSD_SERVICE) as NsdManager
-    }
+    private val nsdManager = app.getSystemService(Context.NSD_SERVICE) as NsdManager
+    private val nsdLock = Any()
 
+    private var discoveryJob: Job? = null
+    private var resolveJob: Job? = null
+    private var discoveryGeneration = 0L
+
+    @Volatile
+    private var isDiscoveryActive = false
+
+    @Volatile
+    private var activeServiceInfoCallback: Any? = null
+
+    @SuppressLint("NewApi")
     override fun initializeDiscovery() {
-        viewModelScope.launch(Dispatchers.IO) {
+        val generation: Long
+        synchronized(nsdLock) {
+            generation = ++discoveryGeneration
+            discoveryJob?.cancel()
+            resolveJob?.cancel()
+            resolveJob = null
+        }
+
+        discoveryJob = viewModelScope.launch(ioDispatcher) {
             try {
-                runCatching {
-                    nsdManager.stopServiceDiscovery(this@NSDDiscoveryViewModel)
+                synchronized(nsdLock) {
+                    if (generation != discoveryGeneration) return@launch
+
+                    stopNsdDiscoveryLocked()
+                    stopDiscoveryTimer()
+
+                    _remoteServiceState.update {
+                        it.copy(
+                            discoveryState = DiscoveryState.SEARCHING,
+                            serviceInfo = null
+                        )
+                    }
+
+                    startDiscoveryTimer()
+
+                    if (sdkIntProvider() >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE &&
+                        extensionVersionProvider() >= 22
+                    ) {
+                        val discoveryRequest = createDiscoveryRequest()
+
+                        val callback = createServiceInfoCallback(generation)
+                        activeServiceInfoCallback = callback
+
+                        nsdManager.registerServiceInfoCallback(
+                            discoveryRequest,
+                            nsdExecutor,
+                            callback
+                        )
+                    } else {
+                        isDiscoveryActive = true
+                        nsdManager.discoverServices(
+                            SERVICE_TYPE,
+                            NsdManager.PROTOCOL_DNS_SD,
+                            this@NSDDiscoveryViewModel
+                        )
+                    }
                 }
-
-                nsdManager.discoverServices(
-                    SERVICE_TYPE,
-                    NsdManager.PROTOCOL_DNS_SD,
-                    this@NSDDiscoveryViewModel
-                )
-
-                stopDiscoveryTimer()
-
-                _remoteServiceState.update {
-                    it.copy(
-                        discoveryState = DiscoveryState.SEARCHING,
-                        serviceInfo = null
-                    )
-                }
-
-                startDiscoveryTimer()
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                e.printStackTrace()
+                Log.e(TAG, "Error initializing NSD discovery", e)
+                synchronized(nsdLock) {
+                    if (generation == discoveryGeneration) {
+                        stopNsdDiscoveryLocked()
+                        stopDiscoveryTimer()
+                        resetServiceState()
+                    }
+                }
             }
         }
     }
 
-    override fun stopDiscovery() {
-        resetServiceState()
-        stopDiscoveryTimer()
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    @SuppressLint("NewApi")
+    internal open fun createDiscoveryRequest(): DiscoveryRequest {
+        return DiscoveryRequest.Builder(SERVICE_TYPE)
+            .setFlags(DiscoveryRequest.FLAG_SHOW_PICKER)
+            .setDisplayNameAttribute(DISPLAY_NAME_ATTRIBUTE)
+            .build()
+    }
+
+    @SuppressLint("NewApi")
+    private fun stopNsdDiscoveryLocked() {
+        isDiscoveryActive = false
 
         runCatching {
             nsdManager.stopServiceDiscovery(this@NSDDiscoveryViewModel)
         }
 
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-            runCatching {
-                nsdManager.unregisterServiceInfoCallback(serviceInfoCallback)
-            }
+        if (sdkIntProvider() >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            unregisterActiveServiceInfoCallbackLocked()
             runCatching {
                 nsdManager.stopServiceResolution(this)
             }
         }
     }
 
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    private fun unregisterActiveServiceInfoCallbackLocked() {
+        val callback = activeServiceInfoCallback as? NsdManager.ServiceInfoCallback ?: return
+        activeServiceInfoCallback = null
+        runCatching {
+            nsdManager.unregisterServiceInfoCallback(callback)
+        }
+    }
+
+    override fun stopDiscovery() {
+        synchronized(nsdLock) {
+            discoveryGeneration++
+            discoveryJob?.cancel()
+            discoveryJob = null
+            resolveJob?.cancel()
+            resolveJob = null
+            stopNsdDiscoveryLocked()
+            super.stopDiscovery()
+        }
+    }
+
     override fun onStartDiscoveryFailed(serviceType: String?, errorCode: Int) {
         Log.e(TAG, "Discovery failed: Error code:$errorCode")
-        runCatching {
-            nsdManager.stopServiceDiscovery(this)
+        synchronized(nsdLock) {
+            if (isDiscoveryActive) {
+                stopNsdDiscoveryLocked()
+                stopDiscoveryTimer()
+                resetServiceState()
+            }
         }
     }
 
     override fun onStopDiscoveryFailed(serviceType: String?, errorCode: Int) {
         Log.e(TAG, "Discovery failed: Error code:$errorCode")
-        runCatching {
-            nsdManager.stopServiceDiscovery(this)
+        synchronized(nsdLock) {
+            isDiscoveryActive = false
+            runCatching {
+                nsdManager.stopServiceDiscovery(this)
+            }
         }
     }
 
@@ -93,92 +198,171 @@ class NSDDiscoveryViewModel(app: Application) : BaseDiscoveryViewModel(app),
 
     override fun onDiscoveryStopped(serviceType: String?) {
         Log.i(TAG, "Discovery stopped: $serviceType")
+        synchronized(nsdLock) {
+            isDiscoveryActive = false
+        }
     }
 
+    @SuppressLint("NewApi")
     override fun onServiceFound(serviceInfo: NsdServiceInfo?) {
         // A service was found! Do something with it.
         Log.d(TAG, "Service discovery success - $serviceInfo")
 
-        if (serviceInfo?.serviceType?.trimEnd('.') == SERVICE_TYPE) {
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                runCatching {
-                    nsdManager.unregisterServiceInfoCallback(serviceInfoCallback)
-                }
+        synchronized(nsdLock) {
+            if (!isDiscoveryActive) return
 
-                nsdManager.registerServiceInfoCallback(
-                    serviceInfo,
-                    Executors.newSingleThreadExecutor(),
-                    serviceInfoCallback
-                )
-            } else if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-                nsdManager.resolveService(serviceInfo, Executors.newSingleThreadExecutor(), this)
-            } else {
-                nsdManager.resolveService(serviceInfo, this)
+            if (serviceInfo?.serviceType?.trimEnd('.') == SERVICE_TYPE) {
+                if (sdkIntProvider() >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                    unregisterActiveServiceInfoCallbackLocked()
+
+                    val callback = createServiceInfoCallback(discoveryGeneration)
+                    activeServiceInfoCallback = callback
+                    nsdManager.registerServiceInfoCallback(
+                        serviceInfo,
+                        nsdExecutor,
+                        callback
+                    )
+                } else if (sdkIntProvider() >= Build.VERSION_CODES.TIRAMISU) {
+                    @Suppress("DEPRECATION")
+                    nsdManager.resolveService(serviceInfo, nsdExecutor, this)
+                } else {
+                    @Suppress("DEPRECATION")
+                    nsdManager.resolveService(serviceInfo, this)
+                }
             }
         }
     }
 
     override fun onServiceLost(serviceInfo: NsdServiceInfo?) {
-        if (serviceInfo?.serviceType?.trimEnd('.') == SERVICE_TYPE) {
-            // Service removed
-            stopDiscoveryTimer()
-            resetServiceState()
-        }
-    }
-
-    private val serviceInfoCallback =
-        @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
-        object : NsdManager.ServiceInfoCallback {
-
-            override fun onServiceInfoCallbackRegistrationFailed(errorCode: Int) {
-                Log.e(TAG, "Service info callback registration failed: Error code: $errorCode")
-            }
-
-            override fun onServiceUpdated(serviceInfo: NsdServiceInfo) {
-                onServiceResolved(serviceInfo)
-            }
-
-            override fun onServiceLost() {
+        synchronized(nsdLock) {
+            if (isDiscoveryActive && serviceInfo?.serviceType?.trimEnd('.') == SERVICE_TYPE) {
                 // Service removed
                 stopDiscoveryTimer()
                 resetServiceState()
             }
+        }
+    }
+
+    @RequiresApi(Build.VERSION_CODES.UPSIDE_DOWN_CAKE)
+    private fun createServiceInfoCallback(generation: Long): NsdManager.ServiceInfoCallback {
+        return object : NsdManager.ServiceInfoCallback {
+
+            override fun onServiceInfoCallbackRegistrationFailed(errorCode: Int) {
+                Log.e(TAG, "Service info callback registration failed: Error code: $errorCode")
+                synchronized(nsdLock) {
+                    if (activeServiceInfoCallback === this) {
+                        activeServiceInfoCallback = null
+                        stopNsdDiscoveryLocked()
+                        stopDiscoveryTimer()
+                        resetServiceState()
+                    }
+                }
+            }
+
+            override fun onServiceUpdated(serviceInfo: NsdServiceInfo) {
+                handleResolvedService(serviceInfo, callback = this, generation = generation)
+            }
+
+            override fun onServiceLost() {
+                synchronized(nsdLock) {
+                    if (activeServiceInfoCallback === this) {
+                        // Service removed
+                        stopNsdDiscoveryLocked()
+                        stopDiscoveryTimer()
+                        resetServiceState()
+                    }
+                }
+            }
 
             override fun onServiceInfoCallbackUnregistered() {
-                resetServiceState()
+                synchronized(nsdLock) {
+                    if (activeServiceInfoCallback === this) {
+                        activeServiceInfoCallback = null
+                        if (_remoteServiceState.value.discoveryState == DiscoveryState.SEARCHING) {
+                            stopDiscoveryTimer()
+                            resetServiceState()
+                        }
+                    }
+                }
             }
         }
+    }
 
     override fun onServiceResolved(serviceInfo: NsdServiceInfo?) {
-        if (serviceInfo?.serviceType?.trimEnd('.') == SERVICE_TYPE) {
-            // Service found; stop timer
-            stopDiscoveryTimer()
+        if (serviceInfo == null) return
+        handleResolvedService(serviceInfo, callback = null, generation = null)
+    }
 
-            val hostName = serviceInfo.attributes["hostname"]?.decodeToString()
-                ?: if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
-                    serviceInfo.hostAddresses.first().hostName
-                } else {
-                    serviceInfo.host.hostName
+    @SuppressLint("NewApi")
+    private fun handleResolvedService(
+        serviceInfo: NsdServiceInfo,
+        callback: Any?,
+        generation: Long?
+    ) {
+        if (serviceInfo.serviceType?.trimEnd('.') != SERVICE_TYPE) return
+
+        val hostName = serviceInfo.attributes["hostname"]?.decodeToString()?.takeIf { it.isNotBlank() }
+            ?: if (sdkIntProvider() >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+                serviceInfo.hostAddresses.firstOrNull()?.hostName
+            } else {
+                @Suppress("DEPRECATION")
+                serviceInfo.host?.hostName
+            }?.takeIf { it.isNotBlank() }
+            ?: return
+
+        val port = serviceInfo.attributes["port"]?.decodeToString()?.takeIf { it.isNotBlank() }
+            ?: serviceInfo.port.toString()
+
+        val serviceAddress = "http://${hostName}:${port}"
+
+        synchronized(nsdLock) {
+            if (callback != null) {
+                if (activeServiceInfoCallback !== callback || generation != discoveryGeneration) {
+                    return
                 }
-            val port =
-                serviceInfo.attributes["port"]?.decodeToString() ?: serviceInfo.port.toString()
+            } else if (!isDiscoveryActive) {
+                return
+            }
 
-            val serviceAddress = "http://${hostName}:${port}"
+            val currentGeneration = discoveryGeneration
 
-            // Store server address
-            saveLastServiceAddress(serviceAddress)
+            // Service resolved with valid host; stop timer and active NSD discovery/callbacks
+            stopDiscoveryTimer()
+            stopNsdDiscoveryLocked()
 
-            _remoteServiceState.update {
-                it.copy(
-                    discoveryState = DiscoveryState.DISCOVERED,
-                    serviceInfo = serviceAddress
-                )
+            resolveJob?.cancel()
+            resolveJob = viewModelScope.launch {
+                // Store server address before notifying observers
+                saveLastServiceAddress(serviceAddress)
+
+                ensureActive()
+
+                synchronized(nsdLock) {
+                    if (currentGeneration != discoveryGeneration) return@launch
+                    _remoteServiceState.update {
+                        it.copy(
+                            discoveryState = DiscoveryState.DISCOVERED,
+                            serviceInfo = serviceAddress
+                        )
+                    }
+                }
             }
         }
     }
 
     override fun onResolveFailed(serviceInfo: NsdServiceInfo?, errorCode: Int) {
         Log.e(TAG, "Resolve failed: $errorCode")
-        resetServiceState()
+        synchronized(nsdLock) {
+            if (isDiscoveryActive) {
+                stopNsdDiscoveryLocked()
+                stopDiscoveryTimer()
+                resetServiceState()
+            }
+        }
+    }
+
+    override fun onCleared() {
+        super.onCleared()
+        nsdExecutor.shutdown()
     }
 }
